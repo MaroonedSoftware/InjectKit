@@ -1,4 +1,4 @@
-import { Container, formatIdentifier, Identifier, Instance, ScopedContainer } from './interfaces.js';
+import { Container, formatIdentifier, Identifier, ScopedContainer } from './interfaces.js';
 
 /**
  * Null-object container that satisfies the {@link Container} and {@link ScopedContainer}
@@ -30,7 +30,7 @@ export class InjectKitContainerNoop implements ScopedContainer, Container {
    * registrations, so the arguments are intentionally ignored.
    * @throws {Error} If the container has been disposed.
    */
-  override<T>(_id: Identifier<T>, _instance: Instance<T>): void {
+  override<T>(_id: Identifier<T>, _instance: T): void {
     if (this.disposed) {
       throw new Error('Cannot override a registration in a disposed container');
     }

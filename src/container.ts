@@ -1,4 +1,4 @@
-import { Container, ScopedContainer, Identifier, Instance, formatIdentifier, InjectKitNotSet } from './interfaces.js';
+import { Container, ScopedContainer, Identifier, formatIdentifier, InjectKitNotSet } from './interfaces.js';
 import { Registration } from './internal.js';
 import { AsyncDisposableStack } from './async-disposable-stack.js';
 
@@ -459,10 +459,10 @@ export class InjectKitContainer implements ScopedContainer, Container {
    * the root container to substitute a singleton's dependency.
    * @template T The type of instance to override.
    * @param id The identifier for the type to override.
-   * @param instance The instance to use for the override.
+   * @param instance The instance or value to use for the override.
    * @throws {Error} If this container or any ancestor has been disposed.
    */
-  public override<T>(id: Identifier<T>, instance: Instance<T>): void {
+  public override<T>(id: Identifier<T>, instance: T): void {
     this.assertNotDisposed('override a registration in');
     this.overrides.set(id, {
       constructor: undefined,

@@ -145,7 +145,7 @@ registration with none.
 | `get<T>(id): T`           | Throws if the id is not registered or the container is disposed. |
 | `hasRegistration<T>(id)`  | `boolean`.                                                |
 | `createScopedContainer()` | Returns a `ScopedContainer` (a `Container` plus `override`). Throws if the container is disposed. |
-| `override<T>(id, inst)`   | Substitutes an instance. Available on scopes and on the container `build()` returns, not on a `Container` injected into a service. |
+| `override<T>(id, inst)`   | Substitutes an instance or any value, including primitives. Available on scopes and on the container `build()` returns, not on a `Container` injected into a service. |
 | `disposeAsync()`          | Idempotent; concurrent calls wait for the same disposal. Also available via `await using`.             |
 
 ### Decorators
@@ -432,11 +432,11 @@ type Token = string | symbol;
 type Identifier<T> = Constructor<T> | Abstract<T> | Token;
 type Lifetime = 'singleton' | 'transient' | 'scoped';
 type Factory<T> = (container: Container) => T;
-type ScopedContainer = Container & { override<T>(id: Identifier<T>, instance: Instance<T>): void };
+type ScopedContainer = Container & { override<T>(id: Identifier<T>, instance: T): void };
 type Override<T> =
   | { token: Identifier<T>; useClass: Constructor<T>; lifetime?: Lifetime }
   | { token: Identifier<T>; useFactory: Factory<T>; lifetime?: Lifetime }
-  | { token: Identifier<T>; useValue: Instance<T> };
+  | { token: Identifier<T>; useValue: T };
 type ServiceMetadata = {
   injectable: boolean;
   lifetime?: Lifetime;

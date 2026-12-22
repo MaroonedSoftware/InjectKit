@@ -134,9 +134,9 @@ export type ScopedContainer = Container & {
    * Overrides the registration for the specified identifier with a new instance.
    * @template T The type of the instance to override.
    * @param id The identifier of the registration to override.
-   * @param instance The instance to use for the registration.
+   * @param instance The instance or value to use, including primitives and `undefined`.
    */
-  override<T>(id: Identifier<T>, instance: Instance<T>): void;
+  override<T>(id: Identifier<T>, instance: T): void;
 };
 
 /**
@@ -293,7 +293,7 @@ export type Override<T = unknown> =
    */
   | {
       token: Identifier<T>;
-      useValue: Instance<T>;
+      useValue: T;
     };
 
 /**

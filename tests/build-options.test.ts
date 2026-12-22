@@ -270,4 +270,30 @@ describe('scoped overrides', () => {
       expect(root.createScopedContainer().get(RequestContext)).toBe(stub);
     });
   });
+
+  describe('primitive overrides', () => {
+    // Type-checked by `pnpm run test:types`, which is what these calls used to fail.
+    it.each([3000, 'text', false, null, undefined])('should accept %s at build time and on a container', value => {
+      const registry = createRegistry().registerValue<unknown>('setting', 'original');
+
+      expect(registry.build({ overrides: [{ token: 'setting', useValue: value }] }).get('setting')).toBe(value);
+
+      const scope = registry.build().createScopedContainer();
+      scope.override('setting', value);
+      expect(scope.get('setting')).toBe(value);
+    });
+
+    it('should still reject values that do not match the identifier', () => {
+      const root = createRegistry().build();
+
+      // @ts-expect-error a number is not a Logger
+      root.override(Logger, 3000);
+      // @ts-expect-error an unrelated object is not a Logger
+      root.override(Logger, {});
+      // @ts-expect-error the explicit type argument is a number
+      root.override<number>('PORT', 'text');
+
+      expect(root.get<string>('PORT')).toBe('text');
+    });
+  });
 });

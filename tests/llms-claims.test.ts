@@ -396,4 +396,13 @@ describe('llms.txt claims', () => {
     const c = r.build();
     expect(() => c.get('a')).toThrow('Circular dependency found while resolving: a -> b -> a');
   });
+
+  it('overrides accept primitives', () => {
+    const r = createRegistry();
+    r.registerValue('PORT', 80);
+    const c = r.build({ overrides: [{ token: 'PORT', useValue: 3000 }] });
+    expect(c.get('PORT')).toBe(3000);
+    c.override('PORT', 4000);
+    expect(c.get('PORT')).toBe(4000);
+  });
 });
