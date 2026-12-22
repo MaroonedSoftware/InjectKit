@@ -348,4 +348,22 @@ describe('llms.txt claims', () => {
     expect(() => strict.get(Ctx)).toThrow('Cannot resolve scoped Ctx from the root container');
     expect(strict.createScopedContainer().get(Ctx).user).toBe('');
   });
+
+  it('concurrent disposeAsync calls wait for the same disposal', async () => {
+    let done = false;
+    const r = createRegistry();
+    r.register('slow')
+      .useFactory(() => ({
+        async [Symbol.asyncDispose]() {
+          await new Promise(resolve => setTimeout(resolve, 5));
+          done = true;
+        },
+      }))
+      .asSingleton();
+    const c = r.build();
+    c.get('slow');
+    void c.disposeAsync();
+    await c.disposeAsync();
+    expect(done).toBe(true);
+  });
 });

@@ -606,7 +606,7 @@ await scope.disposeAsync(); // scoped instances disposed; root singletons untouc
 await root.disposeAsync(); // singletons disposed
 ```
 
-Disposal is idempotent. After a container is disposed, calling `get()` or `createScopedContainer()` on it throws, and so does calling them on any scope below it, since those scopes share its instances. Such scopes can still be disposed to release their own instances.
+Disposal is idempotent: concurrent `disposeAsync()` calls all wait for the same disposal, and later calls do nothing. A service's own disposer should not dispose the container that owns it, because waiting for it can deadlock. After a container is disposed, calling `get()` or `createScopedContainer()` on it throws, and so does calling them on any scope below it, since those scopes share its instances. Such scopes can still be disposed to release their own instances.
 
 ## Validation
 

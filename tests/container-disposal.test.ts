@@ -413,4 +413,61 @@ describe('scoped container disposal', () => {
       expect(sibling.get(AsyncResource)).toBe(root.get(AsyncResource));
     });
   });
+
+  describe('repeated disposal', () => {
+    const buildWith = (dispose: (root: () => Container) => Promise<void>) => {
+      const registry = new InjectKitRegistry();
+      registry
+        .register('resource')
+        .useFactory(() => ({ [Symbol.asyncDispose]: () => dispose(() => root) }))
+        .asSingleton();
+      const root: Container = registry.build();
+      root.get('resource');
+      return root;
+    };
+
+    it('makes concurrent callers wait for the same disposal', async () => {
+      let release = () => {};
+      const gate = new Promise<void>(resolve => (release = resolve));
+      let calls = 0;
+      const root = buildWith(async () => {
+        calls += 1;
+        await gate;
+      });
+
+      let secondSettled = false;
+      const first = root.disposeAsync();
+      const second = root[Symbol.asyncDispose]().then(() => (secondSettled = true));
+      await new Promise(resolve => setTimeout(resolve, 5));
+      expect(secondSettled).toBe(false);
+
+      release();
+      await Promise.all([first, second]);
+      expect(secondSettled).toBe(true);
+      expect(calls).toBe(1);
+    });
+
+    it('reports a failure to every concurrent caller, then becomes a no-op', async () => {
+      const root = buildWith(async () => {
+        throw new Error('teardown failed');
+      });
+
+      const results = await Promise.allSettled([root.disposeAsync(), root.disposeAsync()]);
+
+      expect(results.map(result => result.status)).toEqual(['rejected', 'rejected']);
+      await expect(root.disposeAsync()).resolves.toBeUndefined();
+    });
+
+    it('does not deadlock when a disposer disposes its own container', async () => {
+      let finished = false;
+      const root = buildWith(async getRoot => {
+        await getRoot().disposeAsync();
+        finished = true;
+      });
+
+      await root.disposeAsync();
+
+      expect(finished).toBe(true);
+    });
+  });
 });

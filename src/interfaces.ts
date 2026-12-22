@@ -111,7 +111,8 @@ export abstract class Container implements AsyncDisposable {
    * instances are never tracked. A factory that returns an instance the container already
    * owns, or one the caller supplied, does not take ownership of it. Disposing a scope releases only that scope's instances —
    * it never bubbles to parent singletons, and disposing the root never reaches child
-   * scopes you created (dispose those explicitly). Idempotent; after disposal, resolving
+   * scopes you created (dispose those explicitly). Idempotent: concurrent calls
+   * all wait for the same disposal, and later calls do nothing. After disposal, resolving
    * from or scoping the container throws, and so does using any scope below it.
    * @returns A promise that settles once every owned instance has been disposed.
    */

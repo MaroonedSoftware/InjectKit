@@ -28,6 +28,15 @@ export class InjectKitContainer implements ScopedContainer, Container {
   /** Whether this container has been disposed, after which it is inert. */
   private disposed = false;
 
+  /** The disposal in progress, shared by concurrent callers. Cleared once it settles. */
+  private disposal: Promise<void> | undefined;
+
+  /**
+   * Whether an owned instance's dispose method is on the call stack. A disposer that
+   * calls back into {@link disposeAsync} must not wait for the disposal running it.
+   */
+  private runningDisposer = false;
+
   /**
    * Per-scope override registrations. Held separately from the shared base
    * registration map so calling override() on a child scope cannot mutate the
@@ -224,8 +233,30 @@ export class InjectKitContainer implements ScopedContainer, Container {
     }
 
     if (InjectKitContainer.isDisposable(instance) && !this.isClaimed(instance)) {
-      this.disposables.use(instance);
+      this.disposables.adopt(instance, resource => this.runDisposer(resource));
       this.claim(instance);
+    }
+  }
+
+  /**
+   * Invokes an instance's dispose method, preferring the async protocol, and flags
+   * the call so a re-entrant {@link disposeAsync} can be recognized.
+   * @param instance The instance to dispose.
+   * @returns The async disposer's promise, or undefined for a sync disposer.
+   */
+  private runDisposer(instance: AsyncDisposable | Disposable): PromiseLike<void> | undefined {
+    const target = instance as Partial<AsyncDisposable & Disposable>;
+
+    this.runningDisposer = true;
+    try {
+      if (typeof target[Symbol.asyncDispose] === 'function') {
+        return target[Symbol.asyncDispose]!();
+      }
+
+      target[Symbol.dispose]!();
+      return undefined;
+    } finally {
+      this.runningDisposer = false;
     }
   }
 
@@ -332,15 +363,21 @@ export class InjectKitContainer implements ScopedContainer, Container {
    * Releases only instances owned by this container — scoped instances for a scope, or
    * singletons for the root — never bubbling to parent singletons or down into child
    * scopes, though child scopes can no longer resolve. They can still be disposed.
-   * Idempotent: a second call is a no-op.
+   * Idempotent: a call made while disposal is running waits for it and shares its
+   * outcome, and a later call is a no-op. The exception is a call made directly by an
+   * owned instance's disposer, which returns at once because waiting would deadlock.
    * @returns A promise that settles once every owned instance has been disposed.
    */
   public async disposeAsync(): Promise<void> {
     if (this.disposed) {
-      return;
+      return this.runningDisposer ? undefined : this.disposal;
     }
+
     this.disposed = true;
-    await this.disposables.disposeAsync();
+    this.disposal = this.disposables.disposeAsync().finally(() => {
+      this.disposal = undefined;
+    });
+    return this.disposal;
   }
 
   /**

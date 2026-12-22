@@ -143,7 +143,7 @@ container.get(UserService).createUser('ada');
 | `hasRegistration<T>(id)`  | `boolean`.                                                |
 | `createScopedContainer()` | Returns a `ScopedContainer` (a `Container` plus `override`). Throws if the container is disposed. |
 | `override<T>(id, inst)`   | Substitutes an instance. Available on scopes and on the container `build()` returns, not on a `Container` injected into a service. |
-| `disposeAsync()`          | Idempotent. Also available via `await using`.             |
+| `disposeAsync()`          | Idempotent; concurrent calls wait for the same disposal. Also available via `await using`.             |
 
 ### Decorators
 
@@ -323,7 +323,10 @@ to the caller.
 Opting in is protocol-based: implement `[Symbol.asyncDispose]` (async) or
 `[Symbol.dispose]` (sync). A plain `dispose()` method is **not** detected.
 
-Disposal is idempotent. After a container is disposed, `get()` and
+Disposal is idempotent: concurrent `disposeAsync()` calls all wait for the same disposal and
+share its outcome, and later calls do nothing. A service's own disposer should not dispose
+the container that owns it: a direct call returns at once, but awaiting one after another
+`await` in the disposer deadlocks. After a container is disposed, `get()` and
 `createScopedContainer()` on it throw, and so do they on every scope below it, because those
 scopes share its instances. Such scopes can still be disposed, and should be, to release
 their own instances. Prefer disposing scopes before the root. See rule 8 for which container owns what.
