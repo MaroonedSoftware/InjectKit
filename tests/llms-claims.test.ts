@@ -312,4 +312,13 @@ describe('llms.txt claims', () => {
     discovered.registerValue('config', 42);
     expect(discovered.build({ autoRegisterDecorated: true }).get(Service).config).toBe(42);
   });
+
+  it('an undefined dependency is reported with its position', () => {
+    class X {}
+    Injectable({ deps: ['config', undefined as unknown as string] })(X);
+    const r = createRegistry();
+    r.registerValue('config', 42);
+    r.register(X).useClass(X);
+    expect(() => r.build()).toThrow('Undefined dependency for X: constructor parameter 2 of X is undefined');
+  });
 });

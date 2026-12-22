@@ -375,6 +375,12 @@ export interface Registry {
  * @returns A stable readable representation of the identifier.
  */
 export const formatIdentifier = (id: Identifier<unknown>): string => {
+  // Not allowed by the types, but a circular import can produce it at runtime, and
+  // a formatter used for diagnostics must not replace the error being reported.
+  if (id === undefined || id === null) {
+    return String(id);
+  }
+
   if (typeof id === 'string') {
     return id;
   } else if (typeof id === 'symbol') {

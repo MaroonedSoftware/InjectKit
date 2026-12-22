@@ -386,6 +386,7 @@ returned (it is a `ScopedContainer`, so this type-checks).
 | Message                                            | Cause                                               | Fix                                              |
 | -------------------------------------------------- | --------------------------------------------------- | ------------------------------------------------ |
 | `Missing dependencies for X: Y`                    | `Y` is injected but never registered.                | Register `Y`, or add it via `overrides`.         |
+| `Undefined dependency for X: constructor parameter 2 of X is undefined` | The identifier was `undefined` when the class was decorated. Also reported for `push()` / `set()` items. | Break the circular import between the two modules, or fix the import name. |
 | `Circular dependency found: A -> B -> A`           | A dependency cycle.                                  | Break the cycle, or inject `Container` and resolve lazily. |
 | `Captive dependency: singleton X depends on scoped Y` | A singleton would outlive a scoped instance.      | Change one of the two lifetimes.                 |
 | `Service dependency metadata unavailable: X`       | `X` has constructor params but no metadata of its own, even if its base class has some. | Check `emitDecoratorMetadata` and the `reflect-metadata` import, or add explicit `deps`. |

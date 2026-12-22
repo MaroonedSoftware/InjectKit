@@ -411,6 +411,48 @@ describe('InjectKitRegistry', () => {
     });
   });
 
+  describe('undefined dependencies', () => {
+    // What a circular import yields at runtime, which the types cannot express.
+    const missing = undefined as unknown as string;
+
+    it('should name the class and constructor parameter', () => {
+      class Service {}
+      Injectable({ deps: ['config', missing] })(Service);
+      const registry = new InjectKitRegistry();
+      registry.registerValue('config', 1);
+      registry.register('service').useClass(Service);
+
+      expect(() => registry.build()).toThrow(
+        /^Undefined dependency for service: constructor parameter 2 of Service is undefined\. .*circular import/,
+      );
+    });
+
+    it('should name an anonymous class', () => {
+      const registry = new InjectKitRegistry();
+      const anonymous = (() => class {})();
+      Injectable({ deps: [missing] })(anonymous);
+      registry.register('service').useClass(anonymous);
+
+      expect(() => registry.build()).toThrow('constructor parameter 1 of <anonymous> is undefined');
+    });
+
+    it('should name the array item or map entry', () => {
+      class Items extends Array<unknown> {}
+      class Entries extends Map<string, unknown> {}
+      const arrays = new InjectKitRegistry();
+      arrays.register(Items).useArray(Items).push(missing);
+      const maps = new InjectKitRegistry();
+      maps.register(Entries).useMap(Entries).set('fast', missing);
+
+      expect(() => arrays.build()).toThrow('Undefined dependency for Items: array item 1 is undefined');
+      expect(() => maps.build()).toThrow('Undefined dependency for Entries: map entry fast is undefined');
+    });
+
+    it('should report resolving an undefined identifier as not found', () => {
+      expect(() => new InjectKitRegistry().build().get(missing)).toThrow('Registration for undefined not found');
+    });
+  });
+
   describe('circular dependencies', () => {
     it('should name a cycle reached from a registration outside it', () => {
       class Entry {}

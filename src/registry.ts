@@ -98,6 +98,36 @@ export class InjectKitRegistry implements Registry {
   }
 
   /**
+   * Verifies that every declared dependency is an actual identifier.
+   * An undefined entry almost always means the module exporting it had not finished
+   * loading when the declaration ran, so the error locates the entry and says so.
+   * @param registrations Map of all normalized registrations to verify.
+   * @throws {Error} If a constructor parameter or collection item has no identifier.
+   */
+  private static verifyDependenciesDefined(registrations: Map<Identifier<unknown>, Registration<unknown>>) {
+    for (const [id, config] of registrations.entries()) {
+      const check = (dependency: Identifier<unknown> | null | undefined, describe: () => string) => {
+        if (dependency === undefined || dependency === null) {
+          throw new Error(
+            `Undefined dependency for ${formatIdentifier(id)}: ${describe()} is ${dependency}. ` +
+              'This is usually caused by a circular import between modules, or a wrong import name.',
+          );
+        }
+      };
+
+      config.ctorDependencies.forEach((dependency, index) => {
+        check(dependency, () => `constructor parameter ${index + 1} of ${config.constructor?.name || '<anonymous>'}`);
+      });
+
+      if (config.collectionDependencies instanceof Map) {
+        config.collectionDependencies.forEach((dependency, key) => check(dependency, () => `map entry ${String(key)}`));
+      } else {
+        config.collectionDependencies?.forEach((dependency, index) => check(dependency, () => `array item ${index + 1}`));
+      }
+    }
+  }
+
+  /**
    * Verifies that all dependencies for registered services are also registered.
    * @param registrations Map of all normalized registrations to verify.
    * @throws {Error} If any service has dependencies that are not registered.
@@ -313,7 +343,7 @@ export class InjectKitRegistry implements Registry {
    * Builds a container from all configured sources.
    * The build order is explicit registrations, optional decorated registrations,
    * automatic Container registration, then build overrides. The final graph is
-   * validated for missing dependencies, circular dependencies, and singletons
+   * validated for undefined and missing dependencies, circular dependencies, and singletons
    * capturing scoped registrations before a container is returned.
    * @param options Optional build-time composition settings.
    * @returns A configured container ready to resolve services. Typed as a
@@ -357,6 +387,7 @@ export class InjectKitRegistry implements Registry {
       registrations.set(override.token, this.createRegistrationFromOverride(override));
     }
 
+    InjectKitRegistry.verifyDependenciesDefined(registrations);
     InjectKitRegistry.verifyRegistrations(registrations);
     InjectKitRegistry.verifyNoCircularDependencies(registrations);
     // Runs last: the captive-dependency walk descends through transients and
