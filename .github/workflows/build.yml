@@ -2,6 +2,14 @@ name: Build
 
 on:
   workflow_call:
+    secrets:
+      CODECOV_TOKEN:
+        required: false
+
+# Runs dependency code (build tools, tests), so it must never hold publish or
+# write credentials, whatever the calling workflow was granted.
+permissions:
+  contents: read
 
 jobs:
   build:

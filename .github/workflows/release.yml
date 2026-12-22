@@ -6,17 +6,19 @@ on:
       - main
 
 permissions:
-  id-token: write # Required for OIDC
-  contents: write # to create release (changesets/action)
-  issues: write # to post issue comments (changesets/action)
-  pull-requests: write # to create pull request (changesets/action)
+  contents: read
 
 jobs:
   build:
     uses: ./.github/workflows/build.yml
-    secrets: inherit
+    secrets:
+      CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
 
   deploy:
     needs: [build]
+    # Granted to this job only, so the build job cannot mint a publish token.
+    permissions:
+      id-token: write # Required for OIDC
+      contents: write # to create release (changesets/action)
+      pull-requests: write # to create pull request (changesets/action)
     uses: ./.github/workflows/deploy.yml
-    secrets: inherit
