@@ -298,6 +298,11 @@ await using container = registry.build(); // or: await container.disposeAsync()
 | `useInstance` / `useValue` / overrides      | No, the caller owns the instance                 |
 | Transient                                   | No, never tracked; the caller owns each instance |
 
+A factory that returns an existing service, such as `useFactory(c => c.get(Database))`, is
+an alias and does not take ownership. The instance is disposed once, by the container that
+already owns it, and an aliased `useInstance` / `useValue` / override value is still left
+to the caller.
+
 Opting in is protocol-based: implement `[Symbol.asyncDispose]` (async) or
 `[Symbol.dispose]` (sync). A plain `dispose()` method is **not** detected.
 

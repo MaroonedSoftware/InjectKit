@@ -243,4 +243,25 @@ describe('llms.txt claims', () => {
     await c.disposeAsync();
     expect(disposed).toBe(0);
   });
+
+  it('a factory alias does not take ownership of the instance it returns', async () => {
+    let disposed = 0;
+    class Database {
+      async [Symbol.asyncDispose]() {
+        disposed += 1;
+      }
+    }
+    const r = createRegistry();
+    r.register(Database).useClass(Database).asSingleton();
+    r.register<Database>('alias')
+      .useFactory(c => c.get(Database))
+      .asScoped();
+    const root = r.build();
+    const scope = root.createScopedContainer();
+    scope.get('alias');
+    await scope.disposeAsync();
+    expect(disposed).toBe(0);
+    await root.disposeAsync();
+    expect(disposed).toBe(1);
+  });
 });

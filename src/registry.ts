@@ -120,33 +120,46 @@ export class InjectKitRegistry implements Registry {
 
   /**
    * Verifies that there are no circular dependencies in the registration graph.
-   * Uses depth-first traversal and formatted tokens so string and symbol tokens
-   * produce useful diagnostic messages.
+   * Uses a single depth-first traversal that visits each registration once, so
+   * the cost is linear in the size of the graph and a cycle is reported no matter
+   * which registration the walk enters it from. Formatted tokens keep the
+   * diagnostic useful for string and symbol tokens.
    * @param registrations Map of all normalized registrations to verify.
    * @throws {Error} If a circular dependency is detected.
    */
   private static verifyNoCircularDependencies(registrations: Map<Identifier<unknown>, Registration<unknown>>) {
-    /**
-     * Recursively checks for circular dependencies starting from an identifier.
-     * @param id The identifier being checked for a cycle.
-     * @param registration The normalized registration for the identifier.
-     * @param dependencies The path traversed so far, formatted for error reporting.
-     */
-    const checkCircularDependencies = (id: Identifier<unknown>, registration: Registration<unknown>, dependencies: string[]) => {
-      for (const dependency of registration.dependencies) {
-        if (id === dependency) {
-          throw new Error(`Circular dependency found: ${[formatIdentifier(id), ...dependencies, formatIdentifier(id)].join(' -> ')}`);
-        }
+    /** Identifiers whose dependencies are fully walked and known acyclic. */
+    const verified = new Set<Identifier<unknown>>();
 
-        const dependencyRegistration = registrations.get(dependency);
-        if (dependencyRegistration && dependencyRegistration.dependencies.length > 0) {
-          checkCircularDependencies(id, dependencyRegistration, [...dependencies, formatIdentifier(dependency)]);
-        }
+    /** Identifiers on the current path, in traversal order. */
+    const path = new Set<Identifier<unknown>>();
+
+    /**
+     * Walks an identifier's dependencies, failing on any that is already on the path.
+     * @param id The identifier to walk.
+     */
+    const visit = (id: Identifier<unknown>) => {
+      if (verified.has(id)) {
+        return;
       }
+
+      if (path.has(id)) {
+        // Drop the lead-in so only the members of the cycle are reported.
+        const ids = [...path];
+        const cycle = [...ids.slice(ids.indexOf(id)), id];
+        throw new Error(`Circular dependency found: ${cycle.map(formatIdentifier).join(' -> ')}`);
+      }
+
+      path.add(id);
+      for (const dependency of registrations.get(id)?.dependencies ?? []) {
+        visit(dependency);
+      }
+      path.delete(id);
+      verified.add(id);
     };
 
-    for (const [token, config] of registrations.entries()) {
-      checkCircularDependencies(token, config, []);
+    for (const id of registrations.keys()) {
+      visit(id);
     }
   }
 

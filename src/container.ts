@@ -17,6 +17,14 @@ export class InjectKitContainer implements ScopedContainer, Container {
    */
   private readonly disposables = new AsyncDisposableStack();
 
+  /**
+   * Objects whose disposal is already settled at this level: either tracked in
+   * {@link disposables}, or supplied by the caller and so never disposed here.
+   * Checked along the parent chain so a factory that returns an existing
+   * instance (an alias) does not take ownership of it a second time.
+   */
+  private readonly claimed = new WeakSet<object>();
+
   /** Whether this container has been disposed, after which it is inert. */
   private disposed = false;
 
@@ -35,7 +43,35 @@ export class InjectKitContainer implements ScopedContainer, Container {
   constructor(
     private readonly registrations: Map<Identifier<unknown>, Registration<unknown>>,
     private readonly parent?: InjectKitContainer,
-  ) {}
+  ) {
+    // Claimed up front rather than on resolution, because a factory can return a
+    // registered instance it closed over without ever resolving its identifier.
+    if (!parent) {
+      for (const registration of registrations.values()) {
+        this.claim(registration.instance);
+      }
+    }
+  }
+
+  /**
+   * Marks a value as having its disposal settled at this container's level.
+   * Primitives are ignored, since they can never be disposable.
+   * @param value The value to claim.
+   */
+  private claim(value: unknown): void {
+    if ((typeof value === 'object' && value !== null) || typeof value === 'function') {
+      this.claimed.add(value);
+    }
+  }
+
+  /**
+   * Checks whether an object is claimed by this container or any ancestor.
+   * @param value The object to look up.
+   * @returns True when the object is already owned or was supplied by the caller.
+   */
+  private isClaimed(value: object): boolean {
+    return this.claimed.has(value) || (this.parent?.isClaimed(value) ?? false);
+  }
 
   /**
    * Resolves the active registration for an identifier, preferring the nearest
@@ -151,6 +187,8 @@ export class InjectKitContainer implements ScopedContainer, Container {
    * Registers a container-owned instance for disposal when it implements a dispose
    * protocol. Containers are skipped so the auto-registered `Container` (and any
    * factory returning a container) never schedules itself for self-disposal.
+   * Instances already claimed in the parent chain are skipped too: a factory that
+   * returns an existing service aliases it, and the original owner disposes it.
    * @param instance The cached instance to consider for disposal.
    * @param containerOwned Whether the container constructed the instance itself.
    */
@@ -159,8 +197,9 @@ export class InjectKitContainer implements ScopedContainer, Container {
       return;
     }
 
-    if (InjectKitContainer.isDisposable(instance)) {
+    if (InjectKitContainer.isDisposable(instance) && !this.isClaimed(instance)) {
       this.disposables.use(instance);
+      this.claim(instance);
     }
   }
 
@@ -305,5 +344,6 @@ export class InjectKitContainer implements ScopedContainer, Container {
       collectionDependencies: undefined,
     });
     this.instances.set(id, instance);
+    this.claim(instance);
   }
 }

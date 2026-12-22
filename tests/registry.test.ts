@@ -412,6 +412,48 @@ describe('InjectKitRegistry', () => {
   });
 
   describe('circular dependencies', () => {
+    it('should name a cycle reached from a registration outside it', () => {
+      class Entry {}
+      class A {}
+      class B {}
+      Injectable({ deps: [A] })(Entry);
+      Injectable({ deps: [B] })(A);
+      Injectable({ deps: [A] })(B);
+      const registry = new InjectKitRegistry();
+      registry.register(Entry).useClass(Entry);
+      registry.register(A).useClass(A);
+      registry.register(B).useClass(B);
+
+      expect(() => registry.build()).toThrow(/^Circular dependency found: A -> B -> A$/);
+    });
+
+    it('should report a service that depends on itself', () => {
+      class Self {}
+      Injectable({ deps: [Self] })(Self);
+      const registry = new InjectKitRegistry();
+      registry.register(Self).useClass(Self);
+
+      expect(() => registry.build()).toThrow(/^Circular dependency found: Self -> Self$/);
+    });
+
+    it('should walk shared dependencies once rather than once per path', () => {
+      // 3^40 paths: a per-path walk would never finish.
+      const registry = new InjectKitRegistry();
+      let previous: string[] = [];
+      for (let layer = 0; layer < 40; layer++) {
+        const current: string[] = [];
+        for (let i = 0; i < 3; i++) {
+          class Node {}
+          Injectable({ deps: previous })(Node);
+          registry.register(`${layer}-${i}`).useClass(Node).asSingleton();
+          current.push(`${layer}-${i}`);
+        }
+        previous = current;
+      }
+
+      expect(() => registry.build()).not.toThrow();
+    });
+
     // Note: Testing circular dependencies with classes that reference each other
     // directly in constructors is difficult due to TypeScript forward reference limitations.
     // These tests verify the detection logic works when metadata is properly captured.

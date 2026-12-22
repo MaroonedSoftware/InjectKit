@@ -108,7 +108,8 @@ export abstract class Container implements AsyncDisposable {
    * Only instances the container constructed via `useClass`/`useFactory` that implement
    * `[Symbol.asyncDispose]` or `[Symbol.dispose]` are disposed; instances supplied via
    * `useInstance`/`useValue`/overrides are caller-owned and left untouched, and transient
-   * instances are never tracked. Disposing a scope releases only that scope's instances —
+   * instances are never tracked. A factory that returns an instance the container already
+   * owns, or one the caller supplied, does not take ownership of it. Disposing a scope releases only that scope's instances —
    * it never bubbles to parent singletons, and disposing the root never reaches child
    * scopes you created (dispose those explicitly). Idempotent; after disposal, resolving
    * from or scoping the container throws.

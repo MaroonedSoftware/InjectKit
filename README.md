@@ -587,6 +587,8 @@ await container.disposeAsync(); // db's [Symbol.asyncDispose] runs
 | `useInstance` / `useValue` / overrides      | ❌ caller owns the instance                      |
 | Transient                                   | ❌ never tracked — the caller owns each instance |
 
+A factory that returns an existing service, such as `useFactory(c => c.get(Database))`, is an alias and does not take ownership. The instance is disposed once, by the container that already owns it, and an aliased `useInstance` / `useValue` / override value is still left to the caller.
+
 Detection is protocol-based: a service opts in by implementing `[Symbol.asyncDispose]` (async) or `[Symbol.dispose]` (sync). A bare `dispose()` method is not enough.
 
 ### Scopes and disposal

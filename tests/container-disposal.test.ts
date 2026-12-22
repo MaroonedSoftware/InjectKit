@@ -258,4 +258,105 @@ describe('scoped container disposal', () => {
     await root.disposeAsync();
     expect(singleton.disposed).toBe(true);
   });
+
+  describe('aliases', () => {
+    class Counted {
+      public disposals = 0;
+      async [Symbol.asyncDispose]() {
+        this.disposals += 1;
+      }
+    }
+
+    it('disposes a singleton once when a singleton factory aliases it', async () => {
+      const registry = new InjectKitRegistry();
+      registry.register(Counted).useClass(Counted).asSingleton();
+      registry
+        .register<Counted>('alias')
+        .useFactory(c => c.get(Counted))
+        .asSingleton();
+      const root = registry.build();
+
+      const resource = root.get<Counted>('alias');
+      await root.disposeAsync();
+
+      expect(resource.disposals).toBe(1);
+    });
+
+    it('does not dispose a root singleton when a scope holding an alias ends', async () => {
+      const registry = new InjectKitRegistry();
+      registry.register(Counted).useClass(Counted).asSingleton();
+      registry
+        .register<Counted>('alias')
+        .useFactory(c => c.get(Counted))
+        .asScoped();
+      const root = registry.build();
+      const scope = root.createScopedContainer().createScopedContainer();
+
+      const resource = scope.get<Counted>('alias');
+      await scope.disposeAsync();
+      expect(resource.disposals).toBe(0);
+
+      await root.disposeAsync();
+      expect(resource.disposals).toBe(1);
+    });
+
+    it('never disposes a caller-supplied instance returned by a factory', async () => {
+      const resolved = new Counted();
+      const closedOver = new Counted();
+      const registry = new InjectKitRegistry();
+      registry.register<Counted>('resolved').useInstance(resolved);
+      registry.register<Counted>('closed-over').useInstance(closedOver);
+      registry
+        .register<Counted>('alias-resolved')
+        .useFactory(c => c.get<Counted>('resolved'))
+        .asSingleton();
+      registry
+        .register<Counted>('alias-closed-over')
+        .useFactory(() => closedOver)
+        .asSingleton();
+      const root = registry.build();
+
+      root.get('alias-resolved');
+      root.get('alias-closed-over');
+      await root.disposeAsync();
+
+      expect(resolved.disposals).toBe(0);
+      expect(closedOver.disposals).toBe(0);
+    });
+
+    it('never disposes an override value returned by a factory', async () => {
+      const registry = new InjectKitRegistry();
+      registry.register(Counted).useClass(Counted).asSingleton();
+      registry
+        .register<Counted>('alias')
+        .useFactory(c => c.get(Counted))
+        .asScoped();
+      const scope = registry.build().createScopedContainer();
+      const stub = new Counted();
+      scope.override(Counted, stub);
+
+      expect(scope.get('alias')).toBe(stub);
+      await scope.disposeAsync();
+
+      expect(stub.disposals).toBe(0);
+    });
+
+    it('disposes a pooled object again for each scope that acquires it', async () => {
+      const pooled = new Counted();
+      const registry = new InjectKitRegistry();
+      registry
+        .register<Counted>('pooled')
+        .useFactory(() => pooled)
+        .asScoped();
+      const root = registry.build();
+
+      for (let i = 0; i < 2; i++) {
+        const scope = root.createScopedContainer();
+        scope.get('pooled');
+        await scope.disposeAsync();
+      }
+
+      expect(pooled.disposals).toBe(2);
+    });
+  });
 });
