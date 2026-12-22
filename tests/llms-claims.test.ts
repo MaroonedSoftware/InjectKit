@@ -264,4 +264,28 @@ describe('llms.txt claims', () => {
     await root.disposeAsync();
     expect(disposed).toBe(1);
   });
+
+  it('a subclass inherits dependencies only when it adds no constructor parameters', () => {
+    @Injectable({ deps: ['config'] })
+    class Base {
+      constructor(public readonly config: unknown) {}
+    }
+    @Injectable()
+    class Inherits extends Base {}
+    class Overrides extends Base {
+      constructor(config: unknown) {
+        super(config);
+      }
+    }
+
+    const ok = createRegistry();
+    ok.registerValue('config', 42);
+    ok.register(Inherits).useClass(Inherits);
+    expect(ok.build().get(Inherits).config).toBe(42);
+
+    const bad = createRegistry();
+    bad.registerValue('config', 42);
+    bad.register(Overrides).useClass(Overrides);
+    expect(() => bad.build()).toThrow('Service dependency metadata unavailable: Overrides');
+  });
 });

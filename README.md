@@ -125,6 +125,8 @@ class UserService {
 
 Explicit deps take priority when both explicit and reflected metadata are available, so projects can migrate gradually.
 
+A subclass without its own constructor inherits its base class's dependencies. A subclass whose constructor takes parameters must be decorated itself (or declare `deps`), otherwise `build()` throws.
+
 ## Browser Usage
 
 InjectKit also ships a browser-ready ESM build for direct `<script type="module">` usage.

@@ -61,6 +61,11 @@ is to record metadata. Omitting it on a class that uses constructor injection br
 resolution silently. Every class with constructor dependencies needs it (or one of the
 lifetime decorators below, which imply it).
 
+**Subclasses inherit dependencies only when they add no constructor parameters.** A subclass
+without its own constructor uses its base class's dependencies, explicit `deps` first. A
+subclass whose constructor takes parameters must be decorated itself (or declare `deps`);
+otherwise `build()` throws `Service dependency metadata unavailable`.
+
 ## Minimal complete example
 
 ```typescript
@@ -376,7 +381,7 @@ returned (it is a `ScopedContainer`, so this type-checks).
 | `Missing dependencies for X: Y`                    | `Y` is injected but never registered.                | Register `Y`, or add it via `overrides`.         |
 | `Circular dependency found: A -> B -> A`           | A dependency cycle.                                  | Break the cycle, or inject `Container` and resolve lazily. |
 | `Captive dependency: singleton X depends on scoped Y` | A singleton would outlive a scoped instance.      | Change one of the two lifetimes.                 |
-| `Service dependency metadata unavailable: X`       | `X` has constructor params but no metadata at all.   | Check `emitDecoratorMetadata` and the `reflect-metadata` import, or add explicit `deps`. |
+| `Service dependency metadata unavailable: X`       | `X` has constructor params but no metadata of its own, even if its base class has some. | Check `emitDecoratorMetadata` and the `reflect-metadata` import, or add explicit `deps`. |
 | `Service dependencies incomplete: X`               | `deps` array is shorter than the constructor's parameter list. | List every constructor parameter in `deps`, in order. |
 | `Service dependency metadata incomplete: X`        | Reflected metadata exists but doesn't cover every parameter. | Usually a missing transform. Switch to explicit `deps`. |
 | `Registration for X already exists`                | `register()` called twice for one id.                | Use `remove()` first, or a build override.       |
