@@ -321,4 +321,15 @@ describe('llms.txt claims', () => {
     r.register(X).useClass(X);
     expect(() => r.build()).toThrow('Undefined dependency for X: constructor parameter 2 of X is undefined');
   });
+
+  it('disposing a container makes the scopes below it unusable but still disposable', async () => {
+    const r = createRegistry();
+    r.registerValue('config', 42);
+    const root = r.build();
+    const scope = root.createScopedContainer();
+    await root.disposeAsync();
+    expect(() => scope.get('config')).toThrow('Cannot resolve from a disposed container');
+    expect(() => scope.createScopedContainer()).toThrow('Cannot create a scope from a disposed container');
+    await expect(scope.disposeAsync()).resolves.toBeUndefined();
+  });
 });

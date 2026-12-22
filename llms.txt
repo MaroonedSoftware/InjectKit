@@ -312,7 +312,9 @@ Opting in is protocol-based: implement `[Symbol.asyncDispose]` (async) or
 `[Symbol.dispose]` (sync). A plain `dispose()` method is **not** detected.
 
 Disposal is idempotent. After a container is disposed, `get()` and
-`createScopedContainer()` on it throw. See rule 8 for which container owns what.
+`createScopedContainer()` on it throw, and so do they on every scope below it, because those
+scopes share its instances. Such scopes can still be disposed, and should be, to release
+their own instances. Prefer disposing scopes before the root. See rule 8 for which container owns what.
 
 ## Browser usage
 
@@ -395,9 +397,9 @@ returned (it is a `ScopedContainer`, so this type-checks).
 | `Registration for X already exists`                | `register()` called twice for one id.                | Use `remove()` first, or a build override.       |
 | `Registration for X not found`                     | Resolving an unregistered id.                        | Register it, or check `hasRegistration()` first. |
 | `Invalid registration for X`                       | A registration with no creation strategy.            | Call one of `useClass` / `useFactory` / `useInstance` / `useValue`. |
-| `Cannot resolve from a disposed container`         | `get()` after `disposeAsync()`.                      | Do not reuse a disposed scope.                   |
-| `Cannot override a registration in a disposed container` | `override()` after `disposeAsync()`.           | Do not reuse a disposed scope.                   |
-| `Cannot create a scope from a disposed container`  | `createScopedContainer()` after `disposeAsync()`.    | Do not reuse a disposed scope.                   |
+| `Cannot resolve from a disposed container`         | `get()` after `disposeAsync()` on the container or one of its parents. | Do not reuse a disposed scope.                   |
+| `Cannot override a registration in a disposed container` | `override()` after `disposeAsync()` on the container or one of its parents. | Do not reuse a disposed scope.                   |
+| `Cannot create a scope from a disposed container`  | `createScopedContainer()` after `disposeAsync()` on the container or one of its parents. | Do not reuse a disposed scope.                   |
 
 ## Type reference
 

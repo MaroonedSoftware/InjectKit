@@ -74,6 +74,31 @@ export class InjectKitContainer implements ScopedContainer, Container {
   }
 
   /**
+   * Guards an operation against use after disposal. A scope is unusable once any
+   * ancestor is disposed, because the instances it shares with that ancestor have
+   * been released.
+   * @param action The operation being attempted, completing "Cannot ...".
+   * @throws {Error} If this container or any ancestor has been disposed.
+   */
+  private assertNotDisposed(action: string): void {
+    if (this.disposed) {
+      throw new Error(`Cannot ${action} a disposed container`);
+    }
+
+    if (this.parent?.isDisposed()) {
+      throw new Error(`Cannot ${action} a disposed container: a parent of this scope has been disposed`);
+    }
+  }
+
+  /**
+   * Checks whether this container or any ancestor has been disposed.
+   * @returns True when the container can no longer be used.
+   */
+  private isDisposed(): boolean {
+    return this.disposed || (this.parent?.isDisposed() ?? false);
+  }
+
+  /**
    * Resolves the active registration for an identifier, preferring the nearest
    * override in the parent chain over the shared base registrations.
    * @template T The type represented by the identifier.
@@ -81,7 +106,7 @@ export class InjectKitContainer implements ScopedContainer, Container {
    * @returns The matching registration, or undefined if none is registered.
    */
   private findRegistration<T>(id: Identifier<T>): Registration<T> | undefined {
-    if (this.disposed) {
+    if (this.isDisposed()) {
       return undefined;
     }
 
@@ -129,9 +154,7 @@ export class InjectKitContainer implements ScopedContainer, Container {
    * @throws {Error} If the registration has no valid creation strategy.
    */
   private createInstance<T>(id: Identifier<T>, registration: Registration<T>): T {
-    if (this.disposed) {
-      throw new Error('Cannot create an instance from a disposed container');
-    }
+    this.assertNotDisposed('create an instance from');
 
     const resolver = registration.lifetime === 'singleton' ? this.rootContainer() : this;
 
@@ -248,12 +271,11 @@ export class InjectKitContainer implements ScopedContainer, Container {
    * @template T The type of instance to retrieve.
    * @param id The identifier for the type to resolve.
    * @returns An instance of type T.
-   * @throws {Error} If no registration is found for the specified identifier.
+   * @throws {Error} If no registration is found for the specified identifier, or if
+   * this container or any ancestor has been disposed.
    */
   public get<T>(id: Identifier<T>): T {
-    if (this.disposed) {
-      throw new Error('Cannot resolve from a disposed container');
-    }
+    this.assertNotDisposed('resolve from');
 
     const registration = this.findRegistration(id);
     if (!registration) {
@@ -285,11 +307,10 @@ export class InjectKitContainer implements ScopedContainer, Container {
    * Scoped containers allow per-scope instance management, where scoped services are
    * shared within a scope chain but isolated between sibling scopes.
    * @returns A new scoped container instance with this container as its parent.
+   * @throws {Error} If this container or any ancestor has been disposed.
    */
   public createScopedContainer(): ScopedContainer {
-    if (this.disposed) {
-      throw new Error('Cannot create a scope from a disposed container');
-    }
+    this.assertNotDisposed('create a scope from');
 
     return new InjectKitContainer(this.registrations, this);
   }
@@ -298,7 +319,8 @@ export class InjectKitContainer implements ScopedContainer, Container {
    * Disposes the disposable instances this container created, in reverse creation order.
    * Releases only instances owned by this container — scoped instances for a scope, or
    * singletons for the root — never bubbling to parent singletons or down into child
-   * scopes. Idempotent: a second call is a no-op.
+   * scopes, though child scopes can no longer resolve. They can still be disposed.
+   * Idempotent: a second call is a no-op.
    * @returns A promise that settles once every owned instance has been disposed.
    */
   public async disposeAsync(): Promise<void> {
@@ -328,12 +350,10 @@ export class InjectKitContainer implements ScopedContainer, Container {
    * @template T The type of instance to override.
    * @param id The identifier for the type to override.
    * @param instance The instance to use for the override.
-   * @throws {Error} If the container has been disposed.
+   * @throws {Error} If this container or any ancestor has been disposed.
    */
   public override<T>(id: Identifier<T>, instance: Instance<T>): void {
-    if (this.disposed) {
-      throw new Error('Cannot override a registration in a disposed container');
-    }
+    this.assertNotDisposed('override a registration in');
     this.overrides.set(id, {
       constructor: undefined,
       lifetime: 'scoped',

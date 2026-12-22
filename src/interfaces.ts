@@ -112,7 +112,7 @@ export abstract class Container implements AsyncDisposable {
    * owns, or one the caller supplied, does not take ownership of it. Disposing a scope releases only that scope's instances —
    * it never bubbles to parent singletons, and disposing the root never reaches child
    * scopes you created (dispose those explicitly). Idempotent; after disposal, resolving
-   * from or scoping the container throws.
+   * from or scoping the container throws, and so does using any scope below it.
    * @returns A promise that settles once every owned instance has been disposed.
    */
   abstract disposeAsync(): Promise<void>;

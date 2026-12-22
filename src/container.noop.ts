@@ -4,7 +4,8 @@ import { Container, formatIdentifier, Identifier, Instance, ScopedContainer } fr
  * Null-object container that satisfies the {@link Container} and {@link ScopedContainer}
  * contracts while holding no registrations. Every resolution fails as "not found" and
  * `override` is a no-op, making it a safe default or placeholder wherever a real container
- * is not yet available. Mirrors {@link InjectKitContainer}'s disposed-state semantics.
+ * is not yet available. Mirrors {@link InjectKitContainer}'s disposed-state semantics,
+ * except that child scopes stay usable because there are no shared instances to release.
  */
 export class InjectKitContainerNoop implements ScopedContainer, Container {
   /** Whether this container has been disposed, after which it is inert. */

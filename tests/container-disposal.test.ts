@@ -359,4 +359,58 @@ describe('scoped container disposal', () => {
       expect(pooled.disposals).toBe(2);
     });
   });
+
+  describe('scopes below a disposed container', () => {
+    const build = () => {
+      const registry = new InjectKitRegistry();
+      registry.register(AsyncResource).useClass(AsyncResource).asSingleton();
+      registry.register(SyncResource).useClass(SyncResource).asScoped();
+      return registry.build();
+    };
+
+    it('rejects every operation, whether or not the instance was already cached', async () => {
+      const root = build();
+      const scope = root.createScopedContainer();
+      root.get(AsyncResource);
+      scope.get(SyncResource);
+      await root.disposeAsync();
+
+      const reason = 'a parent of this scope has been disposed';
+      expect(() => scope.get(AsyncResource)).toThrow(`Cannot resolve from a disposed container: ${reason}`);
+      expect(() => scope.get(SyncResource)).toThrow(reason);
+      expect(() => scope.createScopedContainer()).toThrow(`Cannot create a scope from a disposed container: ${reason}`);
+      expect(() => scope.override(AsyncResource, new AsyncResource())).toThrow(`Cannot override a registration in a disposed container: ${reason}`);
+      expect(scope.hasRegistration(AsyncResource)).toBe(false);
+    });
+
+    it('does not construct a singleton on a root that is already disposed', async () => {
+      const root = build();
+      const scope = root.createScopedContainer();
+      await root.disposeAsync();
+
+      expect(() => scope.get(AsyncResource)).toThrow('Cannot resolve from a disposed container');
+    });
+
+    it('still releases the scope own instances when it is disposed afterwards', async () => {
+      const root = build();
+      const scope = root.createScopedContainer();
+      const scoped = scope.get(SyncResource);
+      await root.disposeAsync();
+      expect(scoped.disposed).toBe(false);
+
+      await scope.disposeAsync();
+      expect(scoped.disposed).toBe(true);
+    });
+
+    it('applies to an intermediate scope without affecting its parent or siblings', async () => {
+      const root = build();
+      const middle = root.createScopedContainer();
+      const sibling = root.createScopedContainer();
+      const leaf = middle.createScopedContainer();
+      await middle.disposeAsync();
+
+      expect(() => leaf.get(AsyncResource)).toThrow('Cannot resolve from a disposed container');
+      expect(sibling.get(AsyncResource)).toBe(root.get(AsyncResource));
+    });
+  });
 });

@@ -195,7 +195,7 @@ const resolvedContainer = container.get(Container);
 
 ### Noop Container
 
-`InjectKitContainerNoop` is a null-object container that satisfies the same `Container` / `ScopedContainer` contract but holds no registrations. Every `get()` throws "not found", `override()` is a no-op, and `hasRegistration()` always returns `false`. It is handy as a safe default or placeholder where a real container is not yet wired up, and it mirrors the real container's disposal semantics (resolving, overriding, or scoping after `disposeAsync()` throws).
+`InjectKitContainerNoop` is a null-object container that satisfies the same `Container` / `ScopedContainer` contract but holds no registrations. Every `get()` throws "not found", `override()` is a no-op, and `hasRegistration()` always returns `false`. It is handy as a safe default or placeholder where a real container is not yet wired up, and it mirrors the real container's disposal semantics (resolving, overriding, or scoping after `disposeAsync()` throws), except that its child scopes stay usable, since it has no instances to share with them.
 
 ```typescript
 import { InjectKitContainerNoop } from 'injectkit';
@@ -606,7 +606,7 @@ await scope.disposeAsync(); // scoped instances disposed; root singletons untouc
 await root.disposeAsync(); // singletons disposed
 ```
 
-Disposal is idempotent. After a container is disposed, calling `get()` or `createScopedContainer()` on it throws.
+Disposal is idempotent. After a container is disposed, calling `get()` or `createScopedContainer()` on it throws, and so does calling them on any scope below it, since those scopes share its instances. Such scopes can still be disposed to release their own instances.
 
 ## Validation
 
