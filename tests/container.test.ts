@@ -593,3 +593,113 @@ describe('InjectKitContainer', () => {
     });
   });
 });
+
+describe('cycles found while resolving', () => {
+  it.each(['asTransient', 'asSingleton', 'asScoped'] as const)('should name a factory cycle registered %s', lifetime => {
+    const registry = new InjectKitRegistry();
+    registry.register('entry').useFactory(c => c.get('a'));
+    registry
+      .register('a')
+      .useFactory(c => ({ b: c.get('b') }))
+      [lifetime]();
+    registry
+      .register('b')
+      .useFactory(c => ({ a: c.get('a') }))
+      [lifetime]();
+    const scope = registry.build().createScopedContainer();
+
+    expect(() => scope.get('entry')).toThrow(/^Circular dependency found while resolving: a -> b -> a\./);
+  });
+
+  it('should name a cycle through a container injected into a constructor', () => {
+    class Service {
+      constructor(container: Container) {
+        container.get('factory');
+      }
+    }
+    Injectable({ deps: [Container] })(Service);
+    const registry = new InjectKitRegistry();
+    registry.register(Service).useClass(Service).asSingleton();
+    registry.register('factory').useFactory(c => c.get(Service));
+
+    expect(() => registry.build().get(Service)).toThrow('Circular dependency found while resolving: Service -> factory -> Service');
+  });
+
+  it('should find a cycle that crosses from a scope to the root', () => {
+    const registry = new InjectKitRegistry();
+    registry
+      .register('scoped')
+      .useFactory(c => c.get('singleton'))
+      .asScoped();
+    registry
+      .register('singleton')
+      .useFactory(c => c.get('scoped'))
+      .asSingleton();
+
+    expect(() => registry.build().createScopedContainer().get('scoped')).toThrow(
+      'Circular dependency found while resolving: singleton -> scoped -> singleton',
+    );
+  });
+
+  it('should allow resolving lazily, after construction', () => {
+    const registry = new InjectKitRegistry();
+    registry
+      .register<{ b: () => unknown }>('a')
+      .useFactory(c => ({ b: () => c.get('b') }))
+      .asSingleton();
+    registry
+      .register<{ a: unknown }>('b')
+      .useFactory(c => ({ a: c.get('a') }))
+      .asSingleton();
+    const container = registry.build();
+    const a = container.get<{ b: () => unknown }>('a');
+
+    expect(a.b()).toEqual({ a });
+  });
+
+  it('should allow a scope to derive its instance from the parent container', () => {
+    const registry = new InjectKitRegistry();
+    let parent: Container | undefined;
+    registry
+      .register<string[]>('path')
+      .useFactory(() => {
+        const from = parent;
+        parent = undefined;
+        return from ? [...from.get<string[]>('path'), 'child'] : ['root'];
+      })
+      .asScoped();
+    const root = registry.build();
+    const scope = root.createScopedContainer();
+    parent = root;
+
+    expect(scope.get('path')).toEqual(['root', 'child']);
+  });
+
+  it('should resolve normally again after a failure or a repeated dependency', () => {
+    let fail = true;
+    const registry = new InjectKitRegistry();
+    registry.register('leaf').useFactory(() => {
+      if (fail) {
+        throw new Error('not ready');
+      }
+      return 'leaf';
+    });
+    registry.register('pair').useFactory(c => [c.get('leaf'), c.get('leaf')]);
+    const container = registry.build();
+
+    expect(() => container.get('pair')).toThrow('not ready');
+    fail = false;
+    expect(container.get('pair')).toEqual(['leaf', 'leaf']);
+  });
+
+  it('should not confuse async factories that overlap', async () => {
+    const registry = new InjectKitRegistry();
+    registry.register<Promise<string>>('slow').useFactory(async () => {
+      await Promise.resolve();
+      return 'slow';
+    });
+    const container = registry.build();
+
+    expect(await Promise.all([container.get('slow'), container.get('slow')])).toEqual(['slow', 'slow']);
+  });
+});

@@ -644,6 +644,16 @@ registry.register(ServiceB).useClass(ServiceB).asSingleton();
 registry.build(); // ❌ Error: Circular dependency found: ServiceA -> ServiceB -> ServiceA
 ```
 
+Factories and injected `Container`s resolve by hand, so `build()` cannot see cycles through them. Those are reported when the service is resolved:
+
+```typescript
+registry.register('a').useFactory(c => ({ b: c.get('b') }));
+registry.register('b').useFactory(c => ({ a: c.get('a') }));
+registry.build().get('a'); // ❌ Error: Circular dependency found while resolving: a -> b -> a
+```
+
+To break a cycle, inject `Container` and resolve the other service when it is first used, not in the factory or constructor.
+
 ### Captive Dependencies
 
 A singleton is created once and cached at the root container, so anything it

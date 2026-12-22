@@ -2,6 +2,9 @@ import { Container, ScopedContainer, Identifier, Instance, formatIdentifier, Inj
 import { Registration } from './internal.js';
 import { AsyncDisposableStack } from './async-disposable-stack.js';
 
+/** A service being created, and the container creating it. */
+type PendingResolution = { id: Identifier<unknown>; container: InjectKitContainer };
+
 /**
  * Implementation of the dependency injection container.
  * Manages service registrations and resolves instances based on their lifetime strategy.
@@ -24,6 +27,12 @@ export class InjectKitContainer implements ScopedContainer, Container {
    * instance (an alias) does not take ownership of it a second time.
    */
   private readonly claimed = new WeakSet<object>();
+
+  /**
+   * Services currently being created, outermost first. Only the root's stack is used,
+   * because one resolution can cross between scopes and the root.
+   */
+  private readonly resolving: PendingResolution[] = [];
 
   /** Whether this container has been disposed, after which it is inert. */
   private disposed = false;
@@ -163,13 +172,78 @@ export class InjectKitContainer implements ScopedContainer, Container {
    * @param id The identifier for the registration being resolved.
    * @param registration The normalized registration configuration.
    * @returns A new or cached instance of type T.
-   * @throws {Error} If the registration has no valid creation strategy.
+   * @throws {Error} If the registration has no valid creation strategy, or if the
+   * service is already being created further up the stack.
    */
   private createInstance<T>(id: Identifier<T>, registration: Registration<T>): T {
     this.assertNotDisposed('create an instance from');
 
     const resolver = registration.lifetime === 'singleton' ? this.rootContainer() : this;
 
+    const resolving = this.rootContainer().resolving;
+
+    // Pushed before and popped after a fully synchronous call, so the stack only
+    // ever holds creations that are genuinely nested in one another.
+    InjectKitContainer.assertNotResolving(resolving, id, resolver);
+    resolving.push({ id, container: resolver });
+    let instance: T;
+    try {
+      instance = InjectKitContainer.constructInstance(id, registration, resolver);
+    } finally {
+      resolving.pop();
+    }
+
+    // Only instances the container itself constructed are container-owned and
+    // therefore eligible for disposal; caller-supplied instances/values are not.
+    const containerOwned = registration.constructor !== undefined || registration.factory !== undefined;
+
+    if (registration.lifetime === 'singleton') {
+      // Singletons are shared across the whole scope tree, so cache them at the
+      // root: the same container their dependencies were resolved from.
+      resolver.instances.set(id, instance);
+      resolver.trackDisposable(instance, containerOwned);
+    } else if (registration.lifetime === 'scoped') {
+      this.instances.set(id, instance);
+      this.trackDisposable(instance, containerOwned);
+    }
+
+    return instance;
+  }
+
+  /**
+   * Rejects creating a service that is already being created further up the stack.
+   * `build()` finds cycles between declared dependencies, but a factory or an injected
+   * `Container` resolves by hand, so those cycles only show up here. The container is
+   * part of the match because a scope may legitimately resolve the same identifier
+   * from its parent while creating its own instance.
+   * @param resolving The creations in progress, outermost first.
+   * @param id The identifier about to be created.
+   * @param container The container that would create it.
+   * @throws {Error} If the same container is already creating the identifier.
+   */
+  private static assertNotResolving(resolving: readonly PendingResolution[], id: Identifier<unknown>, container: InjectKitContainer): void {
+    const start = resolving.findIndex(pending => pending.id === id && pending.container === container);
+    if (start === -1) {
+      return;
+    }
+
+    const path = [...resolving.slice(start).map(pending => pending.id), id].map(formatIdentifier).join(' -> ');
+    throw new Error(
+      `Circular dependency found while resolving: ${path}. ` +
+        'A factory or constructor resolved a service that is still being created. Resolve it later, when it is first used.',
+    );
+  }
+
+  /**
+   * Builds an instance using the registration's creation strategy, without caching it.
+   * @template T The type of instance to create.
+   * @param id The identifier for the registration being resolved.
+   * @param registration The normalized registration configuration.
+   * @param resolver The container that dependencies are resolved from.
+   * @returns The new instance, or the registered one for instance registrations.
+   * @throws {Error} If the registration has no valid creation strategy.
+   */
+  private static constructInstance<T>(id: Identifier<T>, registration: Registration<T>, resolver: InjectKitContainer): T {
     let instance: T;
 
     if (registration.constructor) {
@@ -199,20 +273,6 @@ export class InjectKitContainer implements ScopedContainer, Container {
           instance.set(key, resolver.get(dependency));
         }
       }
-    }
-
-    // Only instances the container itself constructed are container-owned and
-    // therefore eligible for disposal; caller-supplied instances/values are not.
-    const containerOwned = registration.constructor !== undefined || registration.factory !== undefined;
-
-    if (registration.lifetime === 'singleton') {
-      // Singletons are shared across the whole scope tree, so cache them at the
-      // root: the same container their dependencies were resolved from.
-      resolver.instances.set(id, instance);
-      resolver.trackDisposable(instance, containerOwned);
-    } else if (registration.lifetime === 'scoped') {
-      this.instances.set(id, instance);
-      this.trackDisposable(instance, containerOwned);
     }
 
     return instance;
@@ -307,7 +367,8 @@ export class InjectKitContainer implements ScopedContainer, Container {
    * @returns An instance of type T.
    * @throws {Error} If no registration is found for the specified identifier, or if
    * this container or any ancestor has been disposed. With `validateScopes`, also if
-   * a scoped registration is resolved from the root container.
+   * a scoped registration is resolved from the root container. Also if the service is
+   * already being created further up the stack.
    */
   public get<T>(id: Identifier<T>): T {
     this.assertNotDisposed('resolve from');

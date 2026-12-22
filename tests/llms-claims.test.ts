@@ -388,4 +388,12 @@ describe('llms.txt claims', () => {
     expect(c.get(Items)).toHaveLength(0);
     expect(r.build().get(Items)).toHaveLength(1);
   });
+
+  it('a cycle through factories is reported by get()', () => {
+    const r = createRegistry();
+    r.register('a').useFactory(c => ({ b: c.get('b') }));
+    r.register('b').useFactory(c => ({ a: c.get('a') }));
+    const c = r.build();
+    expect(() => c.get('a')).toThrow('Circular dependency found while resolving: a -> b -> a');
+  });
 });
