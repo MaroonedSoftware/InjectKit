@@ -3,6 +3,7 @@ import {
   Injectable,
   Provider,
   Singleton,
+  DefaultMetadataRegistry,
   getDefaultMetadataRegistry,
 } from '../src/index.js';
 
@@ -313,6 +314,33 @@ describe('Injectable decorator', () => {
     expect(instance.value).toBe(0);
     instance.value = 42;
     expect(instance.value).toBe(42);
+  });
+});
+
+describe('separate DefaultMetadataRegistry', () => {
+  it('should layer its own metadata over decorators without changing the shared registry', () => {
+    @Singleton({ deps: ['config'] })
+    class Service {
+      constructor(public readonly config: unknown) {}
+    }
+
+    const metadata = new DefaultMetadataRegistry();
+    metadata.defineServiceMetadata(Service, { lifetime: 'scoped' });
+
+    expect(metadata.getServiceMetadata(Service)).toEqual({ injectable: true, lifetime: 'scoped', deps: ['config'] });
+    expect(getDefaultMetadataRegistry().getServiceMetadata(Service)?.lifetime).toBe('singleton');
+  });
+
+  it('should inherit explicit deps from a decorated base class', () => {
+    @Injectable({ deps: ['config'] })
+    class BaseService {
+      constructor(public readonly config: unknown) {}
+    }
+
+    @Injectable()
+    class DerivedService extends BaseService {}
+
+    expect(new DefaultMetadataRegistry().getConstructorDependencies(DerivedService)).toEqual(['config']);
   });
 });
 

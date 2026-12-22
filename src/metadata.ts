@@ -56,6 +56,11 @@ export interface MetadataRegistry {
 /**
  * Default metadata registry implementation for DI metadata, explicit constructor
  * dependencies and legacy reflect-metadata fallback.
+ *
+ * Decorators always record on the shared registry from {@link getDefaultMetadataRegistry}.
+ * A separate instance isolates auto-registration: {@link getDecoratedClasses} lists only
+ * classes defined through that instance. What a decorator says about a class (its
+ * lifetime, token and deps) still applies when the class is used explicitly.
  */
 export class DefaultMetadataRegistry implements MetadataRegistry {
   /** Metadata is held weakly so decorated classes can still be garbage-collected. */
@@ -67,12 +72,13 @@ export class DefaultMetadataRegistry implements MetadataRegistry {
   /**
    * Defines or merges service metadata for a decorated class.
    * Repeated decorators cooperate by preserving existing fields that are not
-   * supplied by the newer decorator.
+   * supplied by the newer decorator. On a separate instance the starting point is
+   * the class's decorator metadata, and the shared registry is left unchanged.
    * @param target The class or abstract class receiving metadata.
    * @param metadata Metadata fields to store.
    */
   defineServiceMetadata(target: Constructor<unknown> | Abstract<unknown>, metadata: Partial<ServiceMetadata>): void {
-    const current = this.serviceMetadata.get(target) ?? { injectable: false };
+    const current = this.getServiceMetadata(target) ?? { injectable: false };
     const next: ServiceMetadata = {
       ...current,
       ...metadata,
@@ -85,12 +91,18 @@ export class DefaultMetadataRegistry implements MetadataRegistry {
   }
 
   /**
-   * Reads service metadata for a class.
+   * Reads service metadata for a class, falling back to what its decorators recorded
+   * on the shared registry when this instance holds none.
    * @param target The class or abstract class to inspect.
    * @returns Stored metadata, or undefined if no metadata exists.
    */
   getServiceMetadata(target: Constructor<unknown> | Abstract<unknown>): ServiceMetadata | undefined {
-    return this.serviceMetadata.get(target);
+    const metadata = this.serviceMetadata.get(target);
+    if (metadata || this === defaultMetadataRegistry) {
+      return metadata;
+    }
+
+    return defaultMetadataRegistry.getServiceMetadata(target);
   }
 
   /**
@@ -196,7 +208,7 @@ export class DefaultMetadataRegistry implements MetadataRegistry {
   }
 }
 
-const defaultMetadataRegistry = new DefaultMetadataRegistry();
+const defaultMetadataRegistry: DefaultMetadataRegistry = new DefaultMetadataRegistry();
 
 /**
  * Returns the shared metadata registry used by decorators and default registries.

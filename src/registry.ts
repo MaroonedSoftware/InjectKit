@@ -371,7 +371,8 @@ export class InjectKitRegistry implements Registry {
  * Creates a registry. By default the registry shares the process-global
  * metadata registry, which is convenient but exposes auto-registration to any
  * decorated class loaded anywhere in the process. Pass a fresh
- * `DefaultMetadataRegistry` (or any `MetadataRegistry`) for hard isolation.
+ * `DefaultMetadataRegistry` (or any `MetadataRegistry`) to isolate auto-registration;
+ * decorated lifetimes and deps still apply to classes registered explicitly.
  * @param metadataRegistry Optional metadata backend to use instead of the global one.
  * @returns A new registry instance.
  */

@@ -288,4 +288,28 @@ describe('llms.txt claims', () => {
     bad.register(Overrides).useClass(Overrides);
     expect(() => bad.build()).toThrow('Service dependency metadata unavailable: Overrides');
   });
+
+  it('a fresh DefaultMetadataRegistry still honors decorators on classes you name', () => {
+    @Singleton({ deps: ['config'] })
+    class Service {
+      constructor(public readonly config: unknown) {}
+    }
+
+    const explicit = createRegistry(new DefaultMetadataRegistry());
+    explicit.registerValue('config', 42);
+    explicit.register(Service).useClass(Service);
+    const c = explicit.build();
+    expect(c.get(Service).config).toBe(42);
+    expect(c.get(Service)).toBe(c.get(Service));
+
+    const listed = createRegistry(new DefaultMetadataRegistry());
+    listed.registerValue('config', 42);
+    expect(listed.build({ autoRegisterDecorated: [Service] }).get(Service).config).toBe(42);
+
+    const metadata = new DefaultMetadataRegistry();
+    metadata.defineServiceMetadata(Service, { injectable: true });
+    const discovered = createRegistry(metadata);
+    discovered.registerValue('config', 42);
+    expect(discovered.build({ autoRegisterDecorated: true }).get(Service).config).toBe(42);
+  });
 });

@@ -177,8 +177,8 @@ Composition order: explicit registrations win over decorated ones, the automatic
 replace anything.
 
 Prefer the array form of `autoRegisterDecorated`. The default metadata registry is
-process-global, so `true` can pull in decorated classes from unrelated modules. For hard
-isolation, pass a fresh `new DefaultMetadataRegistry()` to `createRegistry()`.
+process-global, so `true` can pull in decorated classes from unrelated modules. To isolate
+auto-registration, pass a fresh `new DefaultMetadataRegistry()` to `createRegistry()`.
 
 ## Collections
 
@@ -340,15 +340,22 @@ Decorators record metadata in a `MetadataRegistry`. `createRegistry()` uses the
 process-global default, reachable via `getDefaultMetadataRegistry()`.
 
 That default is shared across every module in the process, which is why
-`autoRegisterDecorated: true` can pull in decorated classes you did not intend. For hard
-isolation, most often in tests, hand a fresh registry to `createRegistry`:
+`autoRegisterDecorated: true` can pull in decorated classes you did not intend. To isolate
+auto-registration, most often in tests, hand a fresh registry to `createRegistry`:
 
 ```typescript
 import { createRegistry, DefaultMetadataRegistry } from 'injectkit';
 
 const registry = createRegistry(new DefaultMetadataRegistry());
-// sees only classes decorated after this point through this registry
+// autoRegisterDecorated: true now finds no decorated classes
 ```
+
+Decorators always record on the process-global registry, never on a fresh one. A fresh
+registry only stops decorated classes from being discovered by `autoRegisterDecorated:
+true`. Classes you name yourself, through `register()` or the array form of
+`autoRegisterDecorated`, still use their decorated lifetime, token and `deps`. To make a
+class discoverable on a fresh registry, call `defineServiceMetadata(Class, { injectable:
+true })` on it.
 
 `MetadataRegistry` is an interface (`defineServiceMetadata`, `getServiceMetadata`,
 `getDecoratedClasses`, `getConstructorDependencies`), so a custom implementation can
