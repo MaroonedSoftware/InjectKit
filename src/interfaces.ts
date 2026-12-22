@@ -316,6 +316,18 @@ export interface BuildOptions {
    * Useful for tests and environment-specific composition.
    */
   overrides?: Override[];
+
+  /**
+   * Rejects resolving a scoped registration from the root container.
+   *
+   * An instance resolved there is cached on the root and inherited by every scope
+   * that has not already created its own, which can leak one request's state into
+   * another. When `true`, `get()` throws instead. This also covers what `build()`
+   * cannot see: a singleton factory, or a singleton holding an injected `Container`,
+   * that resolves a scoped service. Values set with `override()` on the root are
+   * allowed. Defaults to `false`; recommended for servers.
+   */
+  validateScopes?: boolean;
 }
 
 /**

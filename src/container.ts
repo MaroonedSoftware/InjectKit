@@ -39,10 +39,13 @@ export class InjectKitContainer implements ScopedContainer, Container {
    * Creates a new container instance.
    * @param registrations Map of registered services and their normalized configurations.
    * @param parent Optional parent container for scoped container hierarchies.
+   * @param validateScopes Whether to reject scoped registrations resolved from the
+   *   root. Only read on the root container, so scopes do not need to receive it.
    */
   constructor(
     private readonly registrations: Map<Identifier<unknown>, Registration<unknown>>,
     private readonly parent?: InjectKitContainer,
+    private readonly validateScopes = false,
   ) {
     // Claimed up front rather than on resolution, because a factory can return a
     // registered instance it closed over without ever resolving its identifier.
@@ -272,7 +275,8 @@ export class InjectKitContainer implements ScopedContainer, Container {
    * @param id The identifier for the type to resolve.
    * @returns An instance of type T.
    * @throws {Error} If no registration is found for the specified identifier, or if
-   * this container or any ancestor has been disposed.
+   * this container or any ancestor has been disposed. With `validateScopes`, also if
+   * a scoped registration is resolved from the root container.
    */
   public get<T>(id: Identifier<T>): T {
     this.assertNotDisposed('resolve from');
@@ -280,6 +284,14 @@ export class InjectKitContainer implements ScopedContainer, Container {
     const registration = this.findRegistration(id);
     if (!registration) {
       throw new Error(`Registration for ${formatIdentifier(id)} not found`);
+    }
+
+    // Overrides are stored as scoped, but one set on the root is deliberately shared.
+    if (this.validateScopes && !this.parent && registration.lifetime === 'scoped' && !this.overrides.has(id)) {
+      throw new Error(
+        `Cannot resolve scoped ${formatIdentifier(id)} from the root container: every scope would share the instance. ` +
+          'Resolve it from createScopedContainer(). If a singleton resolves it, make that singleton scoped.',
+      );
     }
 
     if (registration.lifetime !== 'transient') {

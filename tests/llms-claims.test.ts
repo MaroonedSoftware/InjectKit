@@ -332,4 +332,20 @@ describe('llms.txt claims', () => {
     expect(() => scope.createScopedContainer()).toThrow('Cannot create a scope from a disposed container');
     await expect(scope.disposeAsync()).resolves.toBeUndefined();
   });
+
+  it('validateScopes rejects scoped services on the root at get(), and is off by default', () => {
+    class Ctx {
+      public user = '';
+    }
+    const r = createRegistry();
+    r.register(Ctx).useClass(Ctx).asScoped();
+
+    const lenient = r.build();
+    lenient.get(Ctx).user = 'alice';
+    expect(lenient.createScopedContainer().get(Ctx).user).toBe('alice');
+
+    const strict = r.build({ validateScopes: true });
+    expect(() => strict.get(Ctx)).toThrow('Cannot resolve scoped Ctx from the root container');
+    expect(strict.createScopedContainer().get(Ctx).user).toBe('');
+  });
 });

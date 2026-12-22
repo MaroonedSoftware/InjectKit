@@ -394,7 +394,7 @@ export class InjectKitRegistry implements Registry {
     // relies on the graph already being known acyclic.
     InjectKitRegistry.verifyNoCaptiveDependencies(registrations);
 
-    return new InjectKitContainer(registrations);
+    return new InjectKitContainer(registrations, undefined, options.validateScopes);
   }
 }
 

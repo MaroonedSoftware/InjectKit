@@ -672,7 +672,28 @@ from the root container and shared for the singleton's lifetime.
 Factory registrations resolve through the container by hand and declare no
 dependencies, so a `useFactory` that reaches for a scoped service cannot be
 validated here. Singleton factories are handed the root container, which keeps
-them from capturing a scope by accident.
+them from capturing a scope by accident. The scoped instance they get is then
+cached on the root, so enable [scope validation](#scope-validation) to catch it.
+
+### Scope Validation
+
+A scoped service resolved from the root container is cached there, and every scope
+that has not created its own inherits it. In a server, that can leak one request's
+state into another. Pass `validateScopes` to make it an error:
+
+```typescript
+const container = registry.build({ validateScopes: true });
+
+container.get(RequestContext);
+// ❌ Error: Cannot resolve scoped RequestContext from the root container: every scope would share the instance.
+
+container.createScopedContainer().get(RequestContext); // ✅
+```
+
+Unlike the checks above, this one runs in `get()`, so it also catches singleton
+factories and singletons that resolve a scoped service through an injected
+`Container`. Values set with `override()` on the root are still allowed. The option
+is off by default and recommended for servers.
 
 ### Missing Dependency Metadata
 

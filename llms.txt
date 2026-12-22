@@ -169,6 +169,8 @@ container = registry.build({
     { token: Clock, useFactory: () => fixedClock },
     { token: CONFIG, useValue: { debug: true } },
   ],
+  // false (default) | true: reject scoped services resolved from the root
+  validateScopes: true,
 });
 ```
 
@@ -260,7 +262,17 @@ singleton's lifetime.
 
 The check cannot see through `useFactory`, since factories resolve by hand and declare no
 dependencies. A singleton factory is handed the root container, which prevents the
-accidental capture, but a factory that deliberately resolves a scoped token is on you.
+accidental capture, but a scoped token it resolves is then cached on the root and shared
+by every scope. Build with `validateScopes: true` to reject that.
+
+## Scope validation
+
+Resolving a scoped service from the root container caches it there, and every scope that
+has not created its own inherits it. In a server that can leak one request's state into
+another. `registry.build({ validateScopes: true })` makes `get()` throw instead, including
+when a singleton factory or an injected `Container` held by a singleton does the
+resolving. It is checked at `get()`, not `build()`. Values set with `override()` on the
+root are allowed. It is off by default; turn it on for servers.
 
 ## Scopes
 
@@ -396,6 +408,7 @@ returned (it is a `ScopedContainer`, so this type-checks).
 | `Service dependency metadata incomplete: X`        | Reflected metadata exists but doesn't cover every parameter. | Usually a missing transform. Switch to explicit `deps`. |
 | `Registration for X already exists`                | `register()` called twice for one id.                | Use `remove()` first, or a build override.       |
 | `Registration for X not found`                     | Resolving an unregistered id.                        | Register it, or check `hasRegistration()` first. |
+| `Cannot resolve scoped X from the root container` | `validateScopes` is on and a scoped service was resolved outside a scope. | Resolve it from `createScopedContainer()`, or make the singleton that needs it scoped. |
 | `Invalid registration for X`                       | A registration with no creation strategy.            | Call one of `useClass` / `useFactory` / `useInstance` / `useValue`. |
 | `Cannot resolve from a disposed container`         | `get()` after `disposeAsync()` on the container or one of its parents. | Do not reuse a disposed scope.                   |
 | `Cannot override a registration in a disposed container` | `override()` after `disposeAsync()` on the container or one of its parents. | Do not reuse a disposed scope.                   |
