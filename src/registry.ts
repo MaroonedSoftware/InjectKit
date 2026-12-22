@@ -51,7 +51,7 @@ export class InjectKitRegistry implements Registry {
       throw new Error(`Registration for ${formatIdentifier(id)} already exists`);
     }
 
-    const registration = new InjectKitRegistration<T>(this.metadataRegistry);
+    const registration = new InjectKitRegistration<T>(id, this.metadataRegistry);
     this.registrations.set(id, registration);
     return registration;
   }
@@ -68,7 +68,7 @@ export class InjectKitRegistry implements Registry {
       throw new Error(`Registration for ${formatIdentifier(token)} already exists`);
     }
 
-    const registration = new InjectKitRegistration<T>(this.metadataRegistry);
+    const registration = new InjectKitRegistration<T>(token, this.metadataRegistry);
     registration.useValue(value);
     this.registrations.set(token, registration);
 
@@ -95,6 +95,23 @@ export class InjectKitRegistry implements Registry {
    */
   public isRegistered<T>(id: Identifier<T>): boolean {
     return this.registrations.has(id);
+  }
+
+  /**
+   * Verifies that every registration knows how to create its instance. Runs on the
+   * final graph so a build override can still complete a bare `register()` call.
+   * @param registrations Map of all normalized registrations to verify.
+   * @throws {Error} If a registration has no creation strategy.
+   */
+  private static verifyStrategies(registrations: Map<Identifier<unknown>, Registration<unknown>>) {
+    for (const [id, config] of registrations.entries()) {
+      if (!config.constructor && !config.factory && config.instance === InjectKitNotSet) {
+        throw new Error(
+          `Invalid registration for ${formatIdentifier(id)}: no creation strategy. ` +
+            'Call useClass, useFactory, useInstance, useValue, useArray or useMap after register().',
+        );
+      }
+    }
   }
 
   /**
@@ -261,7 +278,7 @@ export class InjectKitRegistry implements Registry {
    * @returns A normalized registration ready for validation.
    */
   private createRegistrationFromClass(constructor: Constructor<unknown>, lifetime?: Lifetime): Registration<unknown> {
-    const registration = new InjectKitRegistration<unknown>(this.metadataRegistry);
+    const registration = new InjectKitRegistration<unknown>(constructor, this.metadataRegistry);
     registration.useClass(constructor);
 
     if (lifetime === 'singleton') {
@@ -343,7 +360,7 @@ export class InjectKitRegistry implements Registry {
    * Builds a container from all configured sources.
    * The build order is explicit registrations, optional decorated registrations,
    * automatic Container registration, then build overrides. The final graph is
-   * validated for undefined and missing dependencies, circular dependencies, and singletons
+   * validated for missing creation strategies, undefined and missing dependencies, circular dependencies, and singletons
    * capturing scoped registrations before a container is returned.
    * @param options Optional build-time composition settings.
    * @returns A configured container ready to resolve services. Typed as a
@@ -387,6 +404,7 @@ export class InjectKitRegistry implements Registry {
       registrations.set(override.token, this.createRegistrationFromOverride(override));
     }
 
+    InjectKitRegistry.verifyStrategies(registrations);
     InjectKitRegistry.verifyDependenciesDefined(registrations);
     InjectKitRegistry.verifyRegistrations(registrations);
     InjectKitRegistry.verifyNoCircularDependencies(registrations);
@@ -428,14 +446,38 @@ class InjectKitRegistration<T> implements RegistrationType<T>, RegistrationLifeT
   /** The lifetime management strategy for this registration. */
   private lifetime: Lifetime = 'transient';
 
+  /** Name of the fluent method that chose the creation strategy, once one has. */
+  private strategy: string | undefined = undefined;
+
   /** Tracks whether the user explicitly chose a lifetime in the fluent API. */
   private lifetimeConfigured = false;
 
   /**
    * Creates a fluent registration builder.
+   * @param id The identifier being registered, used in error messages.
    * @param metadataRegistry Metadata backend used to read constructor dependencies.
    */
-  constructor(private readonly metadataRegistry: MetadataRegistry) {}
+  constructor(
+    private readonly id: Identifier<T>,
+    private readonly metadataRegistry: MetadataRegistry,
+  ) {}
+
+  /**
+   * Records the creation strategy, rejecting a second one. Keeping both would make
+   * one of them silently win when the container creates the instance.
+   * @param strategy The name of the fluent method being called.
+   * @throws {Error} If a strategy has already been chosen for this registration.
+   */
+  private chooseStrategy(strategy: string): void {
+    if (this.strategy) {
+      throw new Error(
+        `Invalid registration for ${formatIdentifier(this.id)}: ${strategy}() was called after ${this.strategy}(). ` +
+          'A registration takes exactly one creation strategy.',
+      );
+    }
+
+    this.strategy = strategy;
+  }
 
   /**
    * Registers a service using a constructor class.
@@ -443,6 +485,7 @@ class InjectKitRegistration<T> implements RegistrationType<T>, RegistrationLifeT
    * @returns Registration lifetime options for further configuration.
    */
   useClass(constructor: Constructor<T>): RegistrationLifeTime {
+    this.chooseStrategy('useClass');
     this.ctor = constructor;
     return this;
   }
@@ -453,6 +496,7 @@ class InjectKitRegistration<T> implements RegistrationType<T>, RegistrationLifeT
    * @returns Registration lifetime options for further configuration.
    */
   useFactory(factory: Factory<T>): RegistrationLifeTime {
+    this.chooseStrategy('useFactory');
     this.factory = factory;
     return this;
   }
@@ -463,6 +507,7 @@ class InjectKitRegistration<T> implements RegistrationType<T>, RegistrationLifeT
    * @param instance The pre-built object instance to register.
    */
   useInstance(instance: Instance<T>): void {
+    this.chooseStrategy('useInstance');
     this.instance = instance;
     this.lifetime = 'singleton';
     this.lifetimeConfigured = true;
@@ -474,6 +519,7 @@ class InjectKitRegistration<T> implements RegistrationType<T>, RegistrationLifeT
    * @param value The value to register.
    */
   useValue(value: T): void {
+    this.chooseStrategy('useValue');
     this.instance = value;
     this.lifetime = 'singleton';
     this.lifetimeConfigured = true;
@@ -487,6 +533,7 @@ class InjectKitRegistration<T> implements RegistrationType<T>, RegistrationLifeT
    * @returns Registration array options for chaining push() calls.
    */
   useArray(constructor: Constructor<T>): T extends Array<infer V> ? RegistrationArray<V> : never {
+    this.chooseStrategy('useArray');
     this.collection = [];
     this.ctor = constructor;
     return this as unknown as T extends Array<infer V> ? RegistrationArray<V> : never;
@@ -500,6 +547,7 @@ class InjectKitRegistration<T> implements RegistrationType<T>, RegistrationLifeT
    * @returns Registration map options for chaining set() calls.
    */
   useMap(constructor: Constructor<T>): T extends Map<infer K, infer V> ? RegistrationMap<K, V> : never {
+    this.chooseStrategy('useMap');
     this.map = new Map();
     this.ctor = constructor;
     return this as unknown as T extends Map<infer K, infer V> ? RegistrationMap<K, V> : never;

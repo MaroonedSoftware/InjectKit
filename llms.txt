@@ -127,6 +127,9 @@ container.get(UserService).createUser('ada');
 | `.useArray(Ctor)`       | `.push(id)`             | Collects several tokens into an array. `Ctor` must `extends Array<V>`. |
 | `.useMap(Ctor)`         | `.set(key, id)`         | Collects several tokens into a map. `Ctor` must `extends Map<K, V>`. |
 
+A second strategy on the same registration throws immediately, and `build()` rejects a
+registration with none.
+
 ### Lifetimes
 
 | Method           | Behavior                                                |
@@ -412,7 +415,8 @@ returned (it is a `ScopedContainer`, so this type-checks).
 | `Registration for X already exists`                | `register()` called twice for one id.                | Use `remove()` first, or a build override.       |
 | `Registration for X not found`                     | Resolving an unregistered id.                        | Register it, or check `hasRegistration()` first. |
 | `Cannot resolve scoped X from the root container` | `validateScopes` is on and a scoped service was resolved outside a scope. | Resolve it from `createScopedContainer()`, or make the singleton that needs it scoped. |
-| `Invalid registration for X`                       | A registration with no creation strategy.            | Call one of `useClass` / `useFactory` / `useInstance` / `useValue`. |
+| `Invalid registration for X: no creation strategy` | `register(X)` was never followed by a `use...` call. Thrown by `build()`. | Call one of the creation strategies, or supply `X` through `overrides`. |
+| `Invalid registration for X: useFactory() was called after useClass()` | Two strategies on one registration. Thrown by the second call. | Keep one. To replace a registration, call `remove(X)` and register again. |
 | `Cannot resolve from a disposed container`         | `get()` after `disposeAsync()` on the container or one of its parents. | Do not reuse a disposed scope.                   |
 | `Cannot override a registration in a disposed container` | `override()` after `disposeAsync()` on the container or one of its parents. | Do not reuse a disposed scope.                   |
 | `Cannot create a scope from a disposed container`  | `createScopedContainer()` after `disposeAsync()` on the container or one of its parents. | Do not reuse a disposed scope.                   |

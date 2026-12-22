@@ -695,6 +695,22 @@ factories and singletons that resolve a scoped service through an injected
 `Container`. Values set with `override()` on the root are still allowed. The option
 is off by default and recommended for servers.
 
+### Creation Strategies
+
+Each registration takes exactly one creation strategy. `build()` rejects a registration with none, and calling a second one throws immediately:
+
+```typescript
+registry.register(Logger);
+registry.build(); // ❌ Error: Invalid registration for Logger: no creation strategy.
+
+const registration = registry.register(Clock);
+registration.useClass(SystemClock);
+registration.useFactory(() => new SystemClock());
+// ❌ Error: Invalid registration for Clock: useFactory() was called after useClass().
+```
+
+To replace a registration, call `remove()` first or use a build override.
+
 ### Missing Dependency Metadata
 
 ```typescript

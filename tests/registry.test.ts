@@ -411,6 +411,53 @@ describe('InjectKitRegistry', () => {
     });
   });
 
+  describe('creation strategies', () => {
+    class Service {}
+
+    it('should reject a registration without one at build time', () => {
+      const registry = new InjectKitRegistry();
+      registry.register(Service);
+
+      expect(() => registry.build()).toThrow(/^Invalid registration for Service: no creation strategy\./);
+    });
+
+    it('should let a build override complete a bare registration', () => {
+      const registry = new InjectKitRegistry();
+      registry.register(Service);
+      const service = new Service();
+
+      expect(registry.build({ overrides: [{ token: Service, useValue: service }] }).get(Service)).toBe(service);
+    });
+
+    it('should accept an undefined value as a strategy', () => {
+      const registry = new InjectKitRegistry();
+      registry.register('optional').useValue(undefined);
+
+      expect(registry.build().get('optional')).toBeUndefined();
+    });
+
+    it('should reject a second strategy and keep the first', () => {
+      const registry = new InjectKitRegistry();
+      const registration = registry.register<unknown>('service');
+      registration.useClass(Service);
+
+      expect(() => registration.useFactory(() => 'factory')).toThrow(
+        /^Invalid registration for service: useFactory\(\) was called after useClass\(\)\./,
+      );
+      expect(registry.build().get('service')).toBeInstanceOf(Service);
+    });
+
+    it.each(['useClass', 'useFactory', 'useInstance', 'useValue', 'useArray', 'useMap'] as const)(
+      'should reject %s after another strategy',
+      strategy => {
+        const registration = new InjectKitRegistry().register<any>('service'); // eslint-disable-line @typescript-eslint/no-explicit-any
+        registration.useValue(1);
+
+        expect(() => registration[strategy](Service)).toThrow(`${strategy}() was called after useValue()`);
+      },
+    );
+  });
+
   describe('undefined dependencies', () => {
     // What a circular import yields at runtime, which the types cannot express.
     const missing = undefined as unknown as string;

@@ -366,4 +366,15 @@ describe('llms.txt claims', () => {
     await c.disposeAsync();
     expect(done).toBe(true);
   });
+
+  it('a registration takes exactly one creation strategy', () => {
+    class X {}
+    const none = createRegistry();
+    none.register(X);
+    expect(() => none.build()).toThrow('Invalid registration for X: no creation strategy');
+
+    const two = createRegistry().register(X);
+    two.useClass(X);
+    expect(() => two.useFactory(() => new X())).toThrow('Invalid registration for X: useFactory() was called after useClass()');
+  });
 });

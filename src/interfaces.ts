@@ -213,7 +213,8 @@ export interface RegistrationMap<K, V> {
 /**
  * Fluent interface for specifying how a service should be created.
  * Provides methods to register a service using a class, factory, instance,
- * array collection or map collection.
+ * array collection or map collection. Exactly one of these may be called per
+ * registration: a second call throws, and `build()` rejects a registration with none.
  * @template T The type being registered.
  */
 export interface RegistrationType<T> {
