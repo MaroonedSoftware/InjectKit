@@ -15,13 +15,8 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     steps:
-      - name: Retrieve build cache
-        id: cache
-        uses: actions/cache/restore@v5
-        with:
-          path: ./*
-          key: build-cache-${{ github.sha }}
-          fail-on-cache-miss: true
+      - name: Checkout
+        uses: actions/checkout@v6
 
       - name: Install pnpm
         uses: pnpm/action-setup@v5
@@ -30,6 +25,18 @@ jobs:
         uses: actions/setup-node@v6
         with:
           node-version: latest
+          # The build job writes the shared pnpm store cache, so never restore it here.
+          package-manager-cache: false
+
+      # Install scripts are skipped: nothing is compiled in this job.
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Download dist
+        uses: actions/download-artifact@v7
+        with:
+          name: dist
+          path: dist/
 
       - name: Create and publish versions
         id: changesets
