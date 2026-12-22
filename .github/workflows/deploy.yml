@@ -24,7 +24,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: latest
+          node-version: 'lts/*'
           # The build job writes the shared pnpm store cache, so never restore it here.
           package-manager-cache: false
 
