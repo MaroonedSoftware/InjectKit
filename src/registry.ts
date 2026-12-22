@@ -604,21 +604,26 @@ class InjectKitRegistration<T> implements RegistrationType<T>, RegistrationLifeT
    * Builds a normalized registration for validation and runtime resolution.
    * Constructor dependencies come from explicit decorator metadata or legacy
    * reflect metadata fallback, while array and map registrations append their
-   * collection item identifiers as dependencies.
+   * collection item identifiers as dependencies. The result is a snapshot: it shares
+   * no mutable state with this builder, so later changes cannot reach a container
+   * that has already been validated.
    * @returns A normalized registration.
    * @throws {Error} If constructor dependencies are missing or incomplete.
    */
   build(): Registration<T> {
     let ctorDependencies: Identifier<unknown>[] = [];
     if (this.ctor) {
-      ctorDependencies = this.metadataRegistry.getConstructorDependencies(this.ctor as unknown as Abstract<unknown>);
+      ctorDependencies = [...this.metadataRegistry.getConstructorDependencies(this.ctor as unknown as Abstract<unknown>)];
     }
 
     const dependencies = [...ctorDependencies];
+    let collectionDependencies: Registration<T>['collectionDependencies'];
     if (this.collection) {
+      collectionDependencies = [...this.collection];
       dependencies.push(...this.collection);
     } else if (this.map) {
-      dependencies.push(...Array.from(this.map.values()));
+      collectionDependencies = new Map(this.map);
+      dependencies.push(...this.map.values());
     }
 
     const lifetime =
@@ -633,7 +638,7 @@ class InjectKitRegistration<T> implements RegistrationType<T>, RegistrationLifeT
       lifetime,
       dependencies,
       ctorDependencies,
-      collectionDependencies: this.collection ?? this.map,
+      collectionDependencies,
     };
   }
 }

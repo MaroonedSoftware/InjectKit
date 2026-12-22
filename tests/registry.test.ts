@@ -411,6 +411,46 @@ describe('InjectKitRegistry', () => {
     });
   });
 
+  describe('changes after build', () => {
+    it('should not reach an array collection in a built container', () => {
+      class Items extends Array<unknown> {}
+      const registry = new InjectKitRegistry();
+      registry.registerValue('a', 1).registerValue('b', 2);
+      const items = registry.register(Items).useArray(Items).push('a');
+      const container = registry.build();
+      items.push('b');
+
+      expect([...container.get(Items)]).toEqual([1]);
+      expect([...registry.build().get(Items)]).toEqual([1, 2]);
+    });
+
+    it('should not reach a map collection in a built container', () => {
+      class Entries extends Map<string, unknown> {}
+      const registry = new InjectKitRegistry();
+      registry.registerValue('a', 1).registerValue('b', 2);
+      const entries = registry.register(Entries).useMap(Entries).set('first', 'a');
+      const container = registry.build();
+      entries.set('first', 'b').set('second', 'b');
+
+      expect([...container.get(Entries)]).toEqual([['first', 1]]);
+      expect([...registry.build().get(Entries)]).toEqual([
+        ['first', 2],
+        ['second', 2],
+      ]);
+    });
+
+    it('should still validate items added before the next build', () => {
+      class Items extends Array<unknown> {}
+      const registry = new InjectKitRegistry();
+      const items = registry.register(Items).useArray(Items);
+      const container = registry.build();
+      items.push('unregistered');
+
+      expect([...container.get(Items)]).toEqual([]);
+      expect(() => registry.build()).toThrow('Missing dependencies for Items: unregistered');
+    });
+  });
+
   describe('creation strategies', () => {
     class Service {}
 

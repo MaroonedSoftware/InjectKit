@@ -372,7 +372,8 @@ export interface Registry {
 
   /**
    * Builds a validated container from explicit registrations, optional decorated
-   * registrations and optional overrides.
+   * registrations and optional overrides. The container is a snapshot: later changes
+   * to the registry only affect containers built afterwards.
    * @param options Optional build-time composition settings.
    * @returns A container instance. Returned as a {@link ScopedContainer} because
    * the root container supports `override`, which is how a singleton's

@@ -177,6 +177,9 @@ container = registry.build({
 });
 ```
 
+The container is a snapshot. Changing the registry afterwards, including `push()` / `set()`
+on a collection, only affects containers built later.
+
 Composition order: explicit registrations win over decorated ones, the automatic
 `Container` registration only fills a gap, and `overrides` are applied last so they can
 replace anything.

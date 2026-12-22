@@ -377,4 +377,15 @@ describe('llms.txt claims', () => {
     two.useClass(X);
     expect(() => two.useFactory(() => new X())).toThrow('Invalid registration for X: useFactory() was called after useClass()');
   });
+
+  it('a container is a snapshot of the registry', () => {
+    class Items extends Array<unknown> {}
+    const r = createRegistry();
+    r.registerValue('a', 1);
+    const items = r.register(Items).useArray(Items);
+    const c = r.build();
+    items.push('a');
+    expect(c.get(Items)).toHaveLength(0);
+    expect(r.build().get(Items)).toHaveLength(1);
+  });
 });

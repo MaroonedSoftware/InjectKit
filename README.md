@@ -477,6 +477,8 @@ const container = registry.build({
 });
 ```
 
+The container is a snapshot of the registry. Later changes, including `push()` or `set()` on a collection, only affect containers built afterwards.
+
 Pass an array of classes to `autoRegisterDecorated` to limit auto-registration to a known allowlist instead of every decorated class loaded in the process:
 
 ```typescript
