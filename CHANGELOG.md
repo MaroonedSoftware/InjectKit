@@ -1,5 +1,63 @@
 # injectkit
 
+## 1.8.0
+
+### Minor Changes
+
+- b6a060f: Fix constructor dependencies of subclasses.
+
+  **A subclass no longer borrows dependencies that do not match its constructor.** An undecorated subclass with its own constructor parameters silently received its base class's dependencies, so parameters arrived as `undefined` or as the wrong type. `build()` now throws `Service dependency metadata unavailable` for it. If you see this after upgrading, decorate the subclass with `@Injectable()` or declare its `deps`. This includes subclasses that worked only because their parameters happened to match the base class's.
+
+  **Inherited explicit `deps` take priority over emitted types.** An `@Injectable()` subclass without its own constructor ignored `deps` declared on its base class and used the base's emitted parameter types instead, typically failing with `Missing dependencies for X: Object`.
+
+- dff7e71: Require exactly one creation strategy per registration.
+
+  `register(X)` without a `use...` call passed `build()` and only failed when `X` was first resolved. `build()` now rejects it, unless a build override supplies `X`. Calling a second strategy on the same registration, such as `useFactory()` after `useClass()`, silently ignored one of them and now throws immediately. To replace a registration, call `remove()` first or use a build override.
+
+- bbfa457: Honor decorators when a registry is given its own `DefaultMetadataRegistry`.
+
+  Decorators always record on the process-global metadata registry, so `createRegistry(new DefaultMetadataRegistry())` ignored them: a `@Singleton()` class silently became transient, and explicit `deps` were lost. Decorated lifetimes, tokens and `deps` now apply to any class registered explicitly or listed in `autoRegisterDecorated`. Isolation is unchanged for `autoRegisterDecorated: true`, which still discovers only classes defined through that registry.
+
+  If you use an isolated registry, decorated lifetimes now take effect where they were previously ignored. Set a lifetime in the fluent API to override one.
+
+- 9f17692: Report cycles through factories instead of overflowing the stack.
+
+  A cycle through `useFactory` or an injected `Container` is invisible to `build()`, and resolving it failed with `Maximum call stack size exceeded`. `get()` now throws `Circular dependency found while resolving: a -> b -> a`. Resolving the other service lazily, after construction, still works. A factory or constructor that resolves its own identifier from the same container is now always rejected, even if the recursion would eventually have stopped.
+
+- c0a0e48: Reject use of a scope after its parent container is disposed.
+
+  A scope that outlived its root kept handing out singletons that had already been disposed, or failed with an internal `AsyncDisposableStack already disposed` error. `get()`, `createScopedContainer()` and `override()` now throw on a scope once any container above it is disposed, and `hasRegistration()` returns `false`. Disposing such a scope still works and releases its own instances.
+
+  If you see this error after upgrading, dispose scopes before the root container, for example by letting in-flight requests finish before shutdown.
+
+- 580f702: Add an opt-in `validateScopes` build option.
+
+  A scoped service resolved from the root container is cached there and inherited by every scope that has not created its own, which can leak one request's state into another. With `registry.build({ validateScopes: true })`, `get()` throws instead. This also catches singleton factories, and singletons holding an injected `Container`, that resolve a scoped service, which `build()` cannot see. The option is off by default, so existing behavior is unchanged.
+
+### Patch Changes
+
+- 83138db: Fix disposal of aliased services and cycle detection in `build()`.
+
+  **Aliases no longer dispose instances they do not own.** A factory that returns an existing service, such as `useFactory(c => c.get(Database))`, was treated as having created it. A scoped alias therefore disposed the root singleton when its scope ended, a singleton alias disposed it twice, and an alias of a `useInstance` value disposed an object the caller owns. Each instance is now disposed once, by its original owner, and caller-supplied instances are left alone.
+
+  **Cycle detection reports every cycle, in linear time.** When a registration outside a cycle led into it, `build()` overflowed the stack instead of naming the cycle. Shared dependencies were also re-walked once per path, making `build()` exponentially slow on layered graphs.
+
+- 0a8c615: Report undefined dependencies clearly.
+
+  An `undefined` entry in `deps`, usually caused by a circular import, made `build()` crash with `Cannot read properties of undefined (reading 'name')`. It now throws `Undefined dependency for X: constructor parameter 2 of X is undefined`, with a hint about the likely cause. Undefined `push()` and `set()` items are reported the same way, and `get(undefined)` reports a missing registration instead of crashing.
+
+- d518d39: Accept primitives in override types.
+
+  `registry.build({ overrides: [{ token: 'PORT', useValue: 3000 }] })` and `container.override('PORT', 3000)` worked at runtime but were type errors, even though the same values were accepted by `registerValue()` and `useValue()`. Both now take any value of the identifier's type.
+
+- 5a16c6d: Make concurrent `disposeAsync()` calls wait for the same disposal.
+
+  A second call made while disposal was still running resolved immediately, so a caller could continue, or exit the process, before resources were released. Concurrent calls now wait for the disposal in progress and share its outcome, including a failure. Calls made after it settles are still no-ops, and a service whose disposer directly disposes its own container still does not block.
+
+- 2583ae9: Isolate built containers from later registry changes.
+
+  Calling `push()` or `set()` on a collection registration after `build()` changed the container that had already been built, without validation, so it could fail at `get()` with an unregistered item. A container is now a snapshot, and later changes only affect containers built afterwards.
+
 ## 1.7.1
 
 ### Patch Changes
