@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createRegistry, DefaultMetadataRegistry, Injectable, Provider, Singleton } from '../src/index.js';
+import { Container, createRegistry, DefaultMetadataRegistry, Injectable, Provider, Singleton } from '../src/index.js';
 
 const LOGGER = Symbol('LOGGER');
 const CONFIG = 'CONFIG';
@@ -191,5 +191,109 @@ describe('scoped overrides', () => {
 
     const grandchild = parent.createScopedContainer();
     expect(grandchild.get(Service).label).toBe('parent-override');
+  });
+
+  describe('validateScopes', () => {
+    class RequestContext {
+      public user = '';
+    }
+
+    const createScopedRegistry = () => {
+      const registry = createRegistry();
+      registry.register(RequestContext).useClass(RequestContext).asScoped();
+      return registry;
+    };
+
+    const message = 'Cannot resolve scoped RequestContext from the root container';
+
+    it('should allow root resolution by default', () => {
+      const root = createScopedRegistry().build();
+
+      expect(root.createScopedContainer().get(RequestContext)).not.toBe(root.get(RequestContext));
+    });
+
+    it('should reject a scoped service resolved from the root but not from scopes', () => {
+      const root = createScopedRegistry().build({ validateScopes: true });
+      const first = root.createScopedContainer();
+      const nested = first.createScopedContainer();
+
+      expect(() => root.get(RequestContext)).toThrow(message);
+      expect(nested.get(RequestContext)).toBeInstanceOf(RequestContext);
+      expect(first.get(RequestContext)).not.toBe(root.createScopedContainer().get(RequestContext));
+    });
+
+    it('should reject a transient on the root that depends on a scoped service', () => {
+      class Handler {
+        constructor(public readonly context: RequestContext) {}
+      }
+      Injectable({ deps: [RequestContext] })(Handler);
+      const registry = createScopedRegistry();
+      registry.register(Handler).useClass(Handler).asTransient();
+      const root = registry.build({ validateScopes: true });
+
+      expect(() => root.get(Handler)).toThrow(message);
+      expect(root.createScopedContainer().get(Handler).context).toBeInstanceOf(RequestContext);
+    });
+
+    it('should reject a singleton factory that resolves a scoped service, even from a scope', () => {
+      const registry = createScopedRegistry();
+      registry
+        .register('singleton')
+        .useFactory(c => ({ context: c.get(RequestContext) }))
+        .asSingleton();
+      const scope = registry.build({ validateScopes: true }).createScopedContainer();
+
+      expect(() => scope.get('singleton')).toThrow(message);
+    });
+
+    it('should reject a singleton resolving a scoped service through an injected Container', () => {
+      class Service {
+        constructor(private readonly container: Container) {}
+        load() {
+          return this.container.get(RequestContext);
+        }
+      }
+      Injectable({ deps: [Container] })(Service);
+      const registry = createScopedRegistry();
+      registry.register(Service).useClass(Service).asSingleton();
+      const scope = registry.build({ validateScopes: true }).createScopedContainer();
+
+      expect(() => scope.get(Service).load()).toThrow(message);
+    });
+
+    it('should allow an override set on the root', () => {
+      const root = createScopedRegistry().build({ validateScopes: true });
+      const stub = new RequestContext();
+      root.override(RequestContext, stub);
+
+      expect(root.get(RequestContext)).toBe(stub);
+      expect(root.createScopedContainer().get(RequestContext)).toBe(stub);
+    });
+  });
+
+  describe('primitive overrides', () => {
+    // Type-checked by `pnpm run test:types`, which is what these calls used to fail.
+    it.each([3000, 'text', false, null, undefined])('should accept %s at build time and on a container', value => {
+      const registry = createRegistry().registerValue<unknown>('setting', 'original');
+
+      expect(registry.build({ overrides: [{ token: 'setting', useValue: value }] }).get('setting')).toBe(value);
+
+      const scope = registry.build().createScopedContainer();
+      scope.override('setting', value);
+      expect(scope.get('setting')).toBe(value);
+    });
+
+    it('should still reject values that do not match the identifier', () => {
+      const root = createRegistry().build();
+
+      // @ts-expect-error a number is not a Logger
+      root.override(Logger, 3000);
+      // @ts-expect-error an unrelated object is not a Logger
+      root.override(Logger, {});
+      // @ts-expect-error the explicit type argument is a number
+      root.override<number>('PORT', 'text');
+
+      expect(root.get<string>('PORT')).toBe('text');
+    });
   });
 });

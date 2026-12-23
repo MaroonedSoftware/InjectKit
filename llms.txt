@@ -61,6 +61,11 @@ is to record metadata. Omitting it on a class that uses constructor injection br
 resolution silently. Every class with constructor dependencies needs it (or one of the
 lifetime decorators below, which imply it).
 
+**Subclasses inherit dependencies only when they add no constructor parameters.** A subclass
+without its own constructor uses its base class's dependencies, explicit `deps` first. A
+subclass whose constructor takes parameters must be decorated itself (or declare `deps`);
+otherwise `build()` throws `Service dependency metadata unavailable`.
+
 ## Minimal complete example
 
 ```typescript
@@ -122,6 +127,9 @@ container.get(UserService).createUser('ada');
 | `.useArray(Ctor)`       | `.push(id)`             | Collects several tokens into an array. `Ctor` must `extends Array<V>`. |
 | `.useMap(Ctor)`         | `.set(key, id)`         | Collects several tokens into a map. `Ctor` must `extends Map<K, V>`. |
 
+A second strategy on the same registration throws immediately, and `build()` rejects a
+registration with none.
+
 ### Lifetimes
 
 | Method           | Behavior                                                |
@@ -137,8 +145,8 @@ container.get(UserService).createUser('ada');
 | `get<T>(id): T`           | Throws if the id is not registered or the container is disposed. |
 | `hasRegistration<T>(id)`  | `boolean`.                                                |
 | `createScopedContainer()` | Returns a `ScopedContainer` (a `Container` plus `override`). Throws if the container is disposed. |
-| `override<T>(id, inst)`   | Substitutes an instance. Available on scopes and on the container `build()` returns, not on a `Container` injected into a service. |
-| `disposeAsync()`          | Idempotent. Also available via `await using`.             |
+| `override<T>(id, inst)`   | Substitutes an instance or any value, including primitives. Available on scopes and on the container `build()` returns, not on a `Container` injected into a service. |
+| `disposeAsync()`          | Idempotent; concurrent calls wait for the same disposal. Also available via `await using`.             |
 
 ### Decorators
 
@@ -164,16 +172,21 @@ container = registry.build({
     { token: Clock, useFactory: () => fixedClock },
     { token: CONFIG, useValue: { debug: true } },
   ],
+  // false (default) | true: reject scoped services resolved from the root
+  validateScopes: true,
 });
 ```
+
+The container is a snapshot. Changing the registry afterwards, including `push()` / `set()`
+on a collection, only affects containers built later.
 
 Composition order: explicit registrations win over decorated ones, the automatic
 `Container` registration only fills a gap, and `overrides` are applied last so they can
 replace anything.
 
 Prefer the array form of `autoRegisterDecorated`. The default metadata registry is
-process-global, so `true` can pull in decorated classes from unrelated modules. For hard
-isolation, pass a fresh `new DefaultMetadataRegistry()` to `createRegistry()`.
+process-global, so `true` can pull in decorated classes from unrelated modules. To isolate
+auto-registration, pass a fresh `new DefaultMetadataRegistry()` to `createRegistry()`.
 
 ## Collections
 
@@ -255,7 +268,17 @@ singleton's lifetime.
 
 The check cannot see through `useFactory`, since factories resolve by hand and declare no
 dependencies. A singleton factory is handed the root container, which prevents the
-accidental capture, but a factory that deliberately resolves a scoped token is on you.
+accidental capture, but a scoped token it resolves is then cached on the root and shared
+by every scope. Build with `validateScopes: true` to reject that.
+
+## Scope validation
+
+Resolving a scoped service from the root container caches it there, and every scope that
+has not created its own inherits it. In a server that can leak one request's state into
+another. `registry.build({ validateScopes: true })` makes `get()` throw instead, including
+when a singleton factory or an injected `Container` held by a singleton does the
+resolving. It is checked at `get()`, not `build()`. Values set with `override()` on the
+root are allowed. It is off by default; turn it on for servers.
 
 ## Scopes
 
@@ -298,11 +321,21 @@ await using container = registry.build(); // or: await container.disposeAsync()
 | `useInstance` / `useValue` / overrides      | No, the caller owns the instance                 |
 | Transient                                   | No, never tracked; the caller owns each instance |
 
+A factory that returns an existing service, such as `useFactory(c => c.get(Database))`, is
+an alias and does not take ownership. The instance is disposed once, by the container that
+already owns it, and an aliased `useInstance` / `useValue` / override value is still left
+to the caller.
+
 Opting in is protocol-based: implement `[Symbol.asyncDispose]` (async) or
 `[Symbol.dispose]` (sync). A plain `dispose()` method is **not** detected.
 
-Disposal is idempotent. After a container is disposed, `get()` and
-`createScopedContainer()` on it throw. See rule 8 for which container owns what.
+Disposal is idempotent: concurrent `disposeAsync()` calls all wait for the same disposal and
+share its outcome, and later calls do nothing. A service's own disposer should not dispose
+the container that owns it: a direct call returns at once, but awaiting one after another
+`await` in the disposer deadlocks. After a container is disposed, `get()` and
+`createScopedContainer()` on it throw, and so do they on every scope below it, because those
+scopes share its instances. Such scopes can still be disposed, and should be, to release
+their own instances. Prefer disposing scopes before the root. See rule 8 for which container owns what.
 
 ## Browser usage
 
@@ -330,15 +363,22 @@ Decorators record metadata in a `MetadataRegistry`. `createRegistry()` uses the
 process-global default, reachable via `getDefaultMetadataRegistry()`.
 
 That default is shared across every module in the process, which is why
-`autoRegisterDecorated: true` can pull in decorated classes you did not intend. For hard
-isolation, most often in tests, hand a fresh registry to `createRegistry`:
+`autoRegisterDecorated: true` can pull in decorated classes you did not intend. To isolate
+auto-registration, most often in tests, hand a fresh registry to `createRegistry`:
 
 ```typescript
 import { createRegistry, DefaultMetadataRegistry } from 'injectkit';
 
 const registry = createRegistry(new DefaultMetadataRegistry());
-// sees only classes decorated after this point through this registry
+// autoRegisterDecorated: true now finds no decorated classes
 ```
+
+Decorators always record on the process-global registry, never on a fresh one. A fresh
+registry only stops decorated classes from being discovered by `autoRegisterDecorated:
+true`. Classes you name yourself, through `register()` or the array form of
+`autoRegisterDecorated`, still use their decorated lifetime, token and `deps`. To make a
+class discoverable on a fresh registry, call `defineServiceMetadata(Class, { injectable:
+true })` on it.
 
 `MetadataRegistry` is an interface (`defineServiceMetadata`, `getServiceMetadata`,
 `getDecoratedClasses`, `getConstructorDependencies`), so a custom implementation can
@@ -369,17 +409,21 @@ returned (it is a `ScopedContainer`, so this type-checks).
 | Message                                            | Cause                                               | Fix                                              |
 | -------------------------------------------------- | --------------------------------------------------- | ------------------------------------------------ |
 | `Missing dependencies for X: Y`                    | `Y` is injected but never registered.                | Register `Y`, or add it via `overrides`.         |
+| `Undefined dependency for X: constructor parameter 2 of X is undefined` | The identifier was `undefined` when the class was decorated. Also reported for `push()` / `set()` items. | Break the circular import between the two modules, or fix the import name. |
 | `Circular dependency found: A -> B -> A`           | A dependency cycle.                                  | Break the cycle, or inject `Container` and resolve lazily. |
+| `Circular dependency found while resolving: a -> b -> a` | A cycle through `useFactory` or an injected `Container`, which `build()` cannot see. Thrown by `get()`. | Resolve the other service when it is first used, not inside the factory or constructor. |
 | `Captive dependency: singleton X depends on scoped Y` | A singleton would outlive a scoped instance.      | Change one of the two lifetimes.                 |
-| `Service dependency metadata unavailable: X`       | `X` has constructor params but no metadata at all.   | Check `emitDecoratorMetadata` and the `reflect-metadata` import, or add explicit `deps`. |
+| `Service dependency metadata unavailable: X`       | `X` has constructor params but no metadata of its own, even if its base class has some. | Check `emitDecoratorMetadata` and the `reflect-metadata` import, or add explicit `deps`. |
 | `Service dependencies incomplete: X`               | `deps` array is shorter than the constructor's parameter list. | List every constructor parameter in `deps`, in order. |
 | `Service dependency metadata incomplete: X`        | Reflected metadata exists but doesn't cover every parameter. | Usually a missing transform. Switch to explicit `deps`. |
 | `Registration for X already exists`                | `register()` called twice for one id.                | Use `remove()` first, or a build override.       |
 | `Registration for X not found`                     | Resolving an unregistered id.                        | Register it, or check `hasRegistration()` first. |
-| `Invalid registration for X`                       | A registration with no creation strategy.            | Call one of `useClass` / `useFactory` / `useInstance` / `useValue`. |
-| `Cannot resolve from a disposed container`         | `get()` after `disposeAsync()`.                      | Do not reuse a disposed scope.                   |
-| `Cannot override a registration in a disposed container` | `override()` after `disposeAsync()`.           | Do not reuse a disposed scope.                   |
-| `Cannot create a scope from a disposed container`  | `createScopedContainer()` after `disposeAsync()`.    | Do not reuse a disposed scope.                   |
+| `Cannot resolve scoped X from the root container` | `validateScopes` is on and a scoped service was resolved outside a scope. | Resolve it from `createScopedContainer()`, or make the singleton that needs it scoped. |
+| `Invalid registration for X: no creation strategy` | `register(X)` was never followed by a `use...` call. Thrown by `build()`. | Call one of the creation strategies, or supply `X` through `overrides`. |
+| `Invalid registration for X: useFactory() was called after useClass()` | Two strategies on one registration. Thrown by the second call. | Keep one. To replace a registration, call `remove(X)` and register again. |
+| `Cannot resolve from a disposed container`         | `get()` after `disposeAsync()` on the container or one of its parents. | Do not reuse a disposed scope.                   |
+| `Cannot override a registration in a disposed container` | `override()` after `disposeAsync()` on the container or one of its parents. | Do not reuse a disposed scope.                   |
+| `Cannot create a scope from a disposed container`  | `createScopedContainer()` after `disposeAsync()` on the container or one of its parents. | Do not reuse a disposed scope.                   |
 
 ## Type reference
 
@@ -388,11 +432,11 @@ type Token = string | symbol;
 type Identifier<T> = Constructor<T> | Abstract<T> | Token;
 type Lifetime = 'singleton' | 'transient' | 'scoped';
 type Factory<T> = (container: Container) => T;
-type ScopedContainer = Container & { override<T>(id: Identifier<T>, instance: Instance<T>): void };
+type ScopedContainer = Container & { override<T>(id: Identifier<T>, instance: T): void };
 type Override<T> =
   | { token: Identifier<T>; useClass: Constructor<T>; lifetime?: Lifetime }
   | { token: Identifier<T>; useFactory: Factory<T>; lifetime?: Lifetime }
-  | { token: Identifier<T>; useValue: Instance<T> };
+  | { token: Identifier<T>; useValue: T };
 type ServiceMetadata = {
   injectable: boolean;
   lifetime?: Lifetime;

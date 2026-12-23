@@ -108,10 +108,12 @@ export abstract class Container implements AsyncDisposable {
    * Only instances the container constructed via `useClass`/`useFactory` that implement
    * `[Symbol.asyncDispose]` or `[Symbol.dispose]` are disposed; instances supplied via
    * `useInstance`/`useValue`/overrides are caller-owned and left untouched, and transient
-   * instances are never tracked. Disposing a scope releases only that scope's instances —
+   * instances are never tracked. A factory that returns an instance the container already
+   * owns, or one the caller supplied, does not take ownership of it. Disposing a scope releases only that scope's instances —
    * it never bubbles to parent singletons, and disposing the root never reaches child
-   * scopes you created (dispose those explicitly). Idempotent; after disposal, resolving
-   * from or scoping the container throws.
+   * scopes you created (dispose those explicitly). Idempotent: concurrent calls
+   * all wait for the same disposal, and later calls do nothing. After disposal, resolving
+   * from or scoping the container throws, and so does using any scope below it.
    * @returns A promise that settles once every owned instance has been disposed.
    */
   abstract disposeAsync(): Promise<void>;
@@ -132,9 +134,9 @@ export type ScopedContainer = Container & {
    * Overrides the registration for the specified identifier with a new instance.
    * @template T The type of the instance to override.
    * @param id The identifier of the registration to override.
-   * @param instance The instance to use for the registration.
+   * @param instance The instance or value to use, including primitives and `undefined`.
    */
-  override<T>(id: Identifier<T>, instance: Instance<T>): void;
+  override<T>(id: Identifier<T>, instance: T): void;
 };
 
 /**
@@ -211,7 +213,8 @@ export interface RegistrationMap<K, V> {
 /**
  * Fluent interface for specifying how a service should be created.
  * Provides methods to register a service using a class, factory, instance,
- * array collection or map collection.
+ * array collection or map collection. Exactly one of these may be called per
+ * registration: a second call throws, and `build()` rejects a registration with none.
  * @template T The type being registered.
  */
 export interface RegistrationType<T> {
@@ -290,7 +293,7 @@ export type Override<T = unknown> =
    */
   | {
       token: Identifier<T>;
-      useValue: Instance<T>;
+      useValue: T;
     };
 
 /**
@@ -315,6 +318,18 @@ export interface BuildOptions {
    * Useful for tests and environment-specific composition.
    */
   overrides?: Override[];
+
+  /**
+   * Rejects resolving a scoped registration from the root container.
+   *
+   * An instance resolved there is cached on the root and inherited by every scope
+   * that has not already created its own, which can leak one request's state into
+   * another. When `true`, `get()` throws instead. This also covers what `build()`
+   * cannot see: a singleton factory, or a singleton holding an injected `Container`,
+   * that resolves a scoped service. Values set with `override()` on the root are
+   * allowed. Defaults to `false`; recommended for servers.
+   */
+  validateScopes?: boolean;
 }
 
 /**
@@ -357,7 +372,8 @@ export interface Registry {
 
   /**
    * Builds a validated container from explicit registrations, optional decorated
-   * registrations and optional overrides.
+   * registrations and optional overrides. The container is a snapshot: later changes
+   * to the registry only affect containers built afterwards.
    * @param options Optional build-time composition settings.
    * @returns A container instance. Returned as a {@link ScopedContainer} because
    * the root container supports `override`, which is how a singleton's
@@ -374,6 +390,12 @@ export interface Registry {
  * @returns A stable readable representation of the identifier.
  */
 export const formatIdentifier = (id: Identifier<unknown>): string => {
+  // Not allowed by the types, but a circular import can produce it at runtime, and
+  // a formatter used for diagnostics must not replace the error being reported.
+  if (id === undefined || id === null) {
+    return String(id);
+  }
+
   if (typeof id === 'string') {
     return id;
   } else if (typeof id === 'symbol') {

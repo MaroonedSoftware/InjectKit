@@ -51,7 +51,7 @@ export class InjectKitRegistry implements Registry {
       throw new Error(`Registration for ${formatIdentifier(id)} already exists`);
     }
 
-    const registration = new InjectKitRegistration<T>(this.metadataRegistry);
+    const registration = new InjectKitRegistration<T>(id, this.metadataRegistry);
     this.registrations.set(id, registration);
     return registration;
   }
@@ -68,7 +68,7 @@ export class InjectKitRegistry implements Registry {
       throw new Error(`Registration for ${formatIdentifier(token)} already exists`);
     }
 
-    const registration = new InjectKitRegistration<T>(this.metadataRegistry);
+    const registration = new InjectKitRegistration<T>(token, this.metadataRegistry);
     registration.useValue(value);
     this.registrations.set(token, registration);
 
@@ -98,6 +98,53 @@ export class InjectKitRegistry implements Registry {
   }
 
   /**
+   * Verifies that every registration knows how to create its instance. Runs on the
+   * final graph so a build override can still complete a bare `register()` call.
+   * @param registrations Map of all normalized registrations to verify.
+   * @throws {Error} If a registration has no creation strategy.
+   */
+  private static verifyStrategies(registrations: Map<Identifier<unknown>, Registration<unknown>>) {
+    for (const [id, config] of registrations.entries()) {
+      if (!config.constructor && !config.factory && config.instance === InjectKitNotSet) {
+        throw new Error(
+          `Invalid registration for ${formatIdentifier(id)}: no creation strategy. ` +
+            'Call useClass, useFactory, useInstance, useValue, useArray or useMap after register().',
+        );
+      }
+    }
+  }
+
+  /**
+   * Verifies that every declared dependency is an actual identifier.
+   * An undefined entry almost always means the module exporting it had not finished
+   * loading when the declaration ran, so the error locates the entry and says so.
+   * @param registrations Map of all normalized registrations to verify.
+   * @throws {Error} If a constructor parameter or collection item has no identifier.
+   */
+  private static verifyDependenciesDefined(registrations: Map<Identifier<unknown>, Registration<unknown>>) {
+    for (const [id, config] of registrations.entries()) {
+      const check = (dependency: Identifier<unknown> | null | undefined, describe: () => string) => {
+        if (dependency === undefined || dependency === null) {
+          throw new Error(
+            `Undefined dependency for ${formatIdentifier(id)}: ${describe()} is ${dependency}. ` +
+              'This is usually caused by a circular import between modules, or a wrong import name.',
+          );
+        }
+      };
+
+      config.ctorDependencies.forEach((dependency, index) => {
+        check(dependency, () => `constructor parameter ${index + 1} of ${config.constructor?.name || '<anonymous>'}`);
+      });
+
+      if (config.collectionDependencies instanceof Map) {
+        config.collectionDependencies.forEach((dependency, key) => check(dependency, () => `map entry ${String(key)}`));
+      } else {
+        config.collectionDependencies?.forEach((dependency, index) => check(dependency, () => `array item ${index + 1}`));
+      }
+    }
+  }
+
+  /**
    * Verifies that all dependencies for registered services are also registered.
    * @param registrations Map of all normalized registrations to verify.
    * @throws {Error} If any service has dependencies that are not registered.
@@ -120,33 +167,46 @@ export class InjectKitRegistry implements Registry {
 
   /**
    * Verifies that there are no circular dependencies in the registration graph.
-   * Uses depth-first traversal and formatted tokens so string and symbol tokens
-   * produce useful diagnostic messages.
+   * Uses a single depth-first traversal that visits each registration once, so
+   * the cost is linear in the size of the graph and a cycle is reported no matter
+   * which registration the walk enters it from. Formatted tokens keep the
+   * diagnostic useful for string and symbol tokens.
    * @param registrations Map of all normalized registrations to verify.
    * @throws {Error} If a circular dependency is detected.
    */
   private static verifyNoCircularDependencies(registrations: Map<Identifier<unknown>, Registration<unknown>>) {
-    /**
-     * Recursively checks for circular dependencies starting from an identifier.
-     * @param id The identifier being checked for a cycle.
-     * @param registration The normalized registration for the identifier.
-     * @param dependencies The path traversed so far, formatted for error reporting.
-     */
-    const checkCircularDependencies = (id: Identifier<unknown>, registration: Registration<unknown>, dependencies: string[]) => {
-      for (const dependency of registration.dependencies) {
-        if (id === dependency) {
-          throw new Error(`Circular dependency found: ${[formatIdentifier(id), ...dependencies, formatIdentifier(id)].join(' -> ')}`);
-        }
+    /** Identifiers whose dependencies are fully walked and known acyclic. */
+    const verified = new Set<Identifier<unknown>>();
 
-        const dependencyRegistration = registrations.get(dependency);
-        if (dependencyRegistration && dependencyRegistration.dependencies.length > 0) {
-          checkCircularDependencies(id, dependencyRegistration, [...dependencies, formatIdentifier(dependency)]);
-        }
+    /** Identifiers on the current path, in traversal order. */
+    const path = new Set<Identifier<unknown>>();
+
+    /**
+     * Walks an identifier's dependencies, failing on any that is already on the path.
+     * @param id The identifier to walk.
+     */
+    const visit = (id: Identifier<unknown>) => {
+      if (verified.has(id)) {
+        return;
       }
+
+      if (path.has(id)) {
+        // Drop the lead-in so only the members of the cycle are reported.
+        const ids = [...path];
+        const cycle = [...ids.slice(ids.indexOf(id)), id];
+        throw new Error(`Circular dependency found: ${cycle.map(formatIdentifier).join(' -> ')}`);
+      }
+
+      path.add(id);
+      for (const dependency of registrations.get(id)?.dependencies ?? []) {
+        visit(dependency);
+      }
+      path.delete(id);
+      verified.add(id);
     };
 
-    for (const [token, config] of registrations.entries()) {
-      checkCircularDependencies(token, config, []);
+    for (const id of registrations.keys()) {
+      visit(id);
     }
   }
 
@@ -218,7 +278,7 @@ export class InjectKitRegistry implements Registry {
    * @returns A normalized registration ready for validation.
    */
   private createRegistrationFromClass(constructor: Constructor<unknown>, lifetime?: Lifetime): Registration<unknown> {
-    const registration = new InjectKitRegistration<unknown>(this.metadataRegistry);
+    const registration = new InjectKitRegistration<unknown>(constructor, this.metadataRegistry);
     registration.useClass(constructor);
 
     if (lifetime === 'singleton') {
@@ -300,7 +360,7 @@ export class InjectKitRegistry implements Registry {
    * Builds a container from all configured sources.
    * The build order is explicit registrations, optional decorated registrations,
    * automatic Container registration, then build overrides. The final graph is
-   * validated for missing dependencies, circular dependencies, and singletons
+   * validated for missing creation strategies, undefined and missing dependencies, circular dependencies, and singletons
    * capturing scoped registrations before a container is returned.
    * @param options Optional build-time composition settings.
    * @returns A configured container ready to resolve services. Typed as a
@@ -344,13 +404,15 @@ export class InjectKitRegistry implements Registry {
       registrations.set(override.token, this.createRegistrationFromOverride(override));
     }
 
+    InjectKitRegistry.verifyStrategies(registrations);
+    InjectKitRegistry.verifyDependenciesDefined(registrations);
     InjectKitRegistry.verifyRegistrations(registrations);
     InjectKitRegistry.verifyNoCircularDependencies(registrations);
     // Runs last: the captive-dependency walk descends through transients and
     // relies on the graph already being known acyclic.
     InjectKitRegistry.verifyNoCaptiveDependencies(registrations);
 
-    return new InjectKitContainer(registrations);
+    return new InjectKitContainer(registrations, undefined, options.validateScopes);
   }
 }
 
@@ -358,7 +420,8 @@ export class InjectKitRegistry implements Registry {
  * Creates a registry. By default the registry shares the process-global
  * metadata registry, which is convenient but exposes auto-registration to any
  * decorated class loaded anywhere in the process. Pass a fresh
- * `DefaultMetadataRegistry` (or any `MetadataRegistry`) for hard isolation.
+ * `DefaultMetadataRegistry` (or any `MetadataRegistry`) to isolate auto-registration;
+ * decorated lifetimes and deps still apply to classes registered explicitly.
  * @param metadataRegistry Optional metadata backend to use instead of the global one.
  * @returns A new registry instance.
  */
@@ -383,14 +446,38 @@ class InjectKitRegistration<T> implements RegistrationType<T>, RegistrationLifeT
   /** The lifetime management strategy for this registration. */
   private lifetime: Lifetime = 'transient';
 
+  /** Name of the fluent method that chose the creation strategy, once one has. */
+  private strategy: string | undefined = undefined;
+
   /** Tracks whether the user explicitly chose a lifetime in the fluent API. */
   private lifetimeConfigured = false;
 
   /**
    * Creates a fluent registration builder.
+   * @param id The identifier being registered, used in error messages.
    * @param metadataRegistry Metadata backend used to read constructor dependencies.
    */
-  constructor(private readonly metadataRegistry: MetadataRegistry) {}
+  constructor(
+    private readonly id: Identifier<T>,
+    private readonly metadataRegistry: MetadataRegistry,
+  ) {}
+
+  /**
+   * Records the creation strategy, rejecting a second one. Keeping both would make
+   * one of them silently win when the container creates the instance.
+   * @param strategy The name of the fluent method being called.
+   * @throws {Error} If a strategy has already been chosen for this registration.
+   */
+  private chooseStrategy(strategy: string): void {
+    if (this.strategy) {
+      throw new Error(
+        `Invalid registration for ${formatIdentifier(this.id)}: ${strategy}() was called after ${this.strategy}(). ` +
+          'A registration takes exactly one creation strategy.',
+      );
+    }
+
+    this.strategy = strategy;
+  }
 
   /**
    * Registers a service using a constructor class.
@@ -398,6 +485,7 @@ class InjectKitRegistration<T> implements RegistrationType<T>, RegistrationLifeT
    * @returns Registration lifetime options for further configuration.
    */
   useClass(constructor: Constructor<T>): RegistrationLifeTime {
+    this.chooseStrategy('useClass');
     this.ctor = constructor;
     return this;
   }
@@ -408,6 +496,7 @@ class InjectKitRegistration<T> implements RegistrationType<T>, RegistrationLifeT
    * @returns Registration lifetime options for further configuration.
    */
   useFactory(factory: Factory<T>): RegistrationLifeTime {
+    this.chooseStrategy('useFactory');
     this.factory = factory;
     return this;
   }
@@ -418,6 +507,7 @@ class InjectKitRegistration<T> implements RegistrationType<T>, RegistrationLifeT
    * @param instance The pre-built object instance to register.
    */
   useInstance(instance: Instance<T>): void {
+    this.chooseStrategy('useInstance');
     this.instance = instance;
     this.lifetime = 'singleton';
     this.lifetimeConfigured = true;
@@ -429,6 +519,7 @@ class InjectKitRegistration<T> implements RegistrationType<T>, RegistrationLifeT
    * @param value The value to register.
    */
   useValue(value: T): void {
+    this.chooseStrategy('useValue');
     this.instance = value;
     this.lifetime = 'singleton';
     this.lifetimeConfigured = true;
@@ -442,6 +533,7 @@ class InjectKitRegistration<T> implements RegistrationType<T>, RegistrationLifeT
    * @returns Registration array options for chaining push() calls.
    */
   useArray(constructor: Constructor<T>): T extends Array<infer V> ? RegistrationArray<V> : never {
+    this.chooseStrategy('useArray');
     this.collection = [];
     this.ctor = constructor;
     return this as unknown as T extends Array<infer V> ? RegistrationArray<V> : never;
@@ -455,6 +547,7 @@ class InjectKitRegistration<T> implements RegistrationType<T>, RegistrationLifeT
    * @returns Registration map options for chaining set() calls.
    */
   useMap(constructor: Constructor<T>): T extends Map<infer K, infer V> ? RegistrationMap<K, V> : never {
+    this.chooseStrategy('useMap');
     this.map = new Map();
     this.ctor = constructor;
     return this as unknown as T extends Map<infer K, infer V> ? RegistrationMap<K, V> : never;
@@ -511,21 +604,26 @@ class InjectKitRegistration<T> implements RegistrationType<T>, RegistrationLifeT
    * Builds a normalized registration for validation and runtime resolution.
    * Constructor dependencies come from explicit decorator metadata or legacy
    * reflect metadata fallback, while array and map registrations append their
-   * collection item identifiers as dependencies.
+   * collection item identifiers as dependencies. The result is a snapshot: it shares
+   * no mutable state with this builder, so later changes cannot reach a container
+   * that has already been validated.
    * @returns A normalized registration.
    * @throws {Error} If constructor dependencies are missing or incomplete.
    */
   build(): Registration<T> {
     let ctorDependencies: Identifier<unknown>[] = [];
     if (this.ctor) {
-      ctorDependencies = this.metadataRegistry.getConstructorDependencies(this.ctor as unknown as Abstract<unknown>);
+      ctorDependencies = [...this.metadataRegistry.getConstructorDependencies(this.ctor as unknown as Abstract<unknown>)];
     }
 
     const dependencies = [...ctorDependencies];
+    let collectionDependencies: Registration<T>['collectionDependencies'];
     if (this.collection) {
+      collectionDependencies = [...this.collection];
       dependencies.push(...this.collection);
     } else if (this.map) {
-      dependencies.push(...Array.from(this.map.values()));
+      collectionDependencies = new Map(this.map);
+      dependencies.push(...this.map.values());
     }
 
     const lifetime =
@@ -540,7 +638,7 @@ class InjectKitRegistration<T> implements RegistrationType<T>, RegistrationLifeT
       lifetime,
       dependencies,
       ctorDependencies,
-      collectionDependencies: this.collection ?? this.map,
+      collectionDependencies,
     };
   }
 }

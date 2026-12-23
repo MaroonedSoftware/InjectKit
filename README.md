@@ -125,6 +125,8 @@ class UserService {
 
 Explicit deps take priority when both explicit and reflected metadata are available, so projects can migrate gradually.
 
+A subclass without its own constructor inherits its base class's dependencies. A subclass whose constructor takes parameters must be decorated itself (or declare `deps`), otherwise `build()` throws.
+
 ## Browser Usage
 
 InjectKit also ships a browser-ready ESM build for direct `<script type="module">` usage.
@@ -193,7 +195,7 @@ const resolvedContainer = container.get(Container);
 
 ### Noop Container
 
-`InjectKitContainerNoop` is a null-object container that satisfies the same `Container` / `ScopedContainer` contract but holds no registrations. Every `get()` throws "not found", `override()` is a no-op, and `hasRegistration()` always returns `false`. It is handy as a safe default or placeholder where a real container is not yet wired up, and it mirrors the real container's disposal semantics (resolving, overriding, or scoping after `disposeAsync()` throws).
+`InjectKitContainerNoop` is a null-object container that satisfies the same `Container` / `ScopedContainer` contract but holds no registrations. Every `get()` throws "not found", `override()` is a no-op, and `hasRegistration()` always returns `false`. It is handy as a safe default or placeholder where a real container is not yet wired up, and it mirrors the real container's disposal semantics (resolving, overriding, or scoping after `disposeAsync()` throws), except that its child scopes stay usable, since it has no instances to share with them.
 
 ```typescript
 import { InjectKitContainerNoop } from 'injectkit';
@@ -475,6 +477,8 @@ const container = registry.build({
 });
 ```
 
+The container is a snapshot of the registry. Later changes, including `push()` or `set()` on a collection, only affect containers built afterwards.
+
 Pass an array of classes to `autoRegisterDecorated` to limit auto-registration to a known allowlist instead of every decorated class loaded in the process:
 
 ```typescript
@@ -587,6 +591,8 @@ await container.disposeAsync(); // db's [Symbol.asyncDispose] runs
 | `useInstance` / `useValue` / overrides      | ❌ caller owns the instance                      |
 | Transient                                   | ❌ never tracked — the caller owns each instance |
 
+A factory that returns an existing service, such as `useFactory(c => c.get(Database))`, is an alias and does not take ownership. The instance is disposed once, by the container that already owns it, and an aliased `useInstance` / `useValue` / override value is still left to the caller.
+
 Detection is protocol-based: a service opts in by implementing `[Symbol.asyncDispose]` (async) or `[Symbol.dispose]` (sync). A bare `dispose()` method is not enough.
 
 ### Scopes and disposal
@@ -602,7 +608,7 @@ await scope.disposeAsync(); // scoped instances disposed; root singletons untouc
 await root.disposeAsync(); // singletons disposed
 ```
 
-Disposal is idempotent. After a container is disposed, calling `get()` or `createScopedContainer()` on it throws.
+Disposal is idempotent: concurrent `disposeAsync()` calls all wait for the same disposal, and later calls do nothing. A service's own disposer should not dispose the container that owns it, because waiting for it can deadlock. After a container is disposed, calling `get()` or `createScopedContainer()` on it throws, and so does calling them on any scope below it, since those scopes share its instances. Such scopes can still be disposed to release their own instances.
 
 ## Validation
 
@@ -638,6 +644,16 @@ registry.register(ServiceB).useClass(ServiceB).asSingleton();
 registry.build(); // ❌ Error: Circular dependency found: ServiceA -> ServiceB -> ServiceA
 ```
 
+Factories and injected `Container`s resolve by hand, so `build()` cannot see cycles through them. Those are reported when the service is resolved:
+
+```typescript
+registry.register('a').useFactory(c => ({ b: c.get('b') }));
+registry.register('b').useFactory(c => ({ a: c.get('a') }));
+registry.build().get('a'); // ❌ Error: Circular dependency found while resolving: a -> b -> a
+```
+
+To break a cycle, inject `Container` and resolve the other service when it is first used, not in the factory or constructor.
+
 ### Captive Dependencies
 
 A singleton is created once and cached at the root container, so anything it
@@ -668,7 +684,44 @@ from the root container and shared for the singleton's lifetime.
 Factory registrations resolve through the container by hand and declare no
 dependencies, so a `useFactory` that reaches for a scoped service cannot be
 validated here. Singleton factories are handed the root container, which keeps
-them from capturing a scope by accident.
+them from capturing a scope by accident. The scoped instance they get is then
+cached on the root, so enable [scope validation](#scope-validation) to catch it.
+
+### Scope Validation
+
+A scoped service resolved from the root container is cached there, and every scope
+that has not created its own inherits it. In a server, that can leak one request's
+state into another. Pass `validateScopes` to make it an error:
+
+```typescript
+const container = registry.build({ validateScopes: true });
+
+container.get(RequestContext);
+// ❌ Error: Cannot resolve scoped RequestContext from the root container: every scope would share the instance.
+
+container.createScopedContainer().get(RequestContext); // ✅
+```
+
+Unlike the checks above, this one runs in `get()`, so it also catches singleton
+factories and singletons that resolve a scoped service through an injected
+`Container`. Values set with `override()` on the root are still allowed. The option
+is off by default and recommended for servers.
+
+### Creation Strategies
+
+Each registration takes exactly one creation strategy. `build()` rejects a registration with none, and calling a second one throws immediately:
+
+```typescript
+registry.register(Logger);
+registry.build(); // ❌ Error: Invalid registration for Logger: no creation strategy.
+
+const registration = registry.register(Clock);
+registration.useClass(SystemClock);
+registration.useFactory(() => new SystemClock());
+// ❌ Error: Invalid registration for Clock: useFactory() was called after useClass().
+```
+
+To replace a registration, call `remove()` first or use a build override.
 
 ### Missing Dependency Metadata
 

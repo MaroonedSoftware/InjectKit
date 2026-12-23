@@ -1,10 +1,11 @@
-import { Container, formatIdentifier, Identifier, Instance, ScopedContainer } from './interfaces.js';
+import { Container, formatIdentifier, Identifier, ScopedContainer } from './interfaces.js';
 
 /**
  * Null-object container that satisfies the {@link Container} and {@link ScopedContainer}
  * contracts while holding no registrations. Every resolution fails as "not found" and
  * `override` is a no-op, making it a safe default or placeholder wherever a real container
- * is not yet available. Mirrors {@link InjectKitContainer}'s disposed-state semantics.
+ * is not yet available. Mirrors {@link InjectKitContainer}'s disposed-state semantics,
+ * except that child scopes stay usable because there are no shared instances to release.
  */
 export class InjectKitContainerNoop implements ScopedContainer, Container {
   /** Whether this container has been disposed, after which it is inert. */
@@ -29,7 +30,7 @@ export class InjectKitContainerNoop implements ScopedContainer, Container {
    * registrations, so the arguments are intentionally ignored.
    * @throws {Error} If the container has been disposed.
    */
-  override<T>(_id: Identifier<T>, _instance: Instance<T>): void {
+  override<T>(_id: Identifier<T>, _instance: T): void {
     if (this.disposed) {
       throw new Error('Cannot override a registration in a disposed container');
     }

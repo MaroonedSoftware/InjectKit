@@ -3,6 +3,7 @@ import {
   Injectable,
   Provider,
   Singleton,
+  DefaultMetadataRegistry,
   getDefaultMetadataRegistry,
 } from '../src/index.js';
 
@@ -187,6 +188,101 @@ describe('Injectable decorator', () => {
     ]);
   });
 
+  it('should prefer explicit base deps over reflected base types when inherited', () => {
+    const LOGGER = Symbol('LOGGER');
+
+    @Injectable({ deps: [LOGGER] })
+    class BaseService {
+      constructor(public readonly logger: { log(): void }) {}
+    }
+
+    @Injectable()
+    class DerivedService extends BaseService {}
+
+    expect(getDefaultMetadataRegistry().getConstructorDependencies(DerivedService)).toEqual([LOGGER]);
+  });
+
+  it('should inherit reflected dependencies through several levels', () => {
+    @Injectable()
+    class Logger {}
+
+    @Injectable()
+    class BaseService {
+      constructor(public readonly logger: Logger) {}
+    }
+
+    class MiddleService extends BaseService {}
+    class DerivedService extends MiddleService {}
+
+    expect(getDefaultMetadataRegistry().getConstructorDependencies(DerivedService)).toEqual([Logger]);
+  });
+
+  it('should use the derived constructor when a decorated subclass overrides it', () => {
+    @Injectable()
+    class Logger {}
+
+    @Injectable()
+    class Clock {}
+
+    @Injectable({ deps: [Logger] })
+    class BaseService {
+      constructor(public readonly logger: Logger) {}
+    }
+
+    @Injectable()
+    class DerivedService extends BaseService {
+      constructor(
+        public readonly clock: Clock,
+        logger: Logger,
+      ) {
+        super(logger);
+      }
+    }
+
+    @Injectable()
+    class ParameterlessService extends BaseService {
+      constructor() {
+        super(new Logger());
+      }
+    }
+
+    const metadataRegistry = getDefaultMetadataRegistry();
+    expect(metadataRegistry.getConstructorDependencies(DerivedService)).toEqual([Clock, Logger]);
+    expect(metadataRegistry.getConstructorDependencies(ParameterlessService)).toEqual([]);
+  });
+
+  it.each([
+    ['explicit', { deps: ['LOGGER'] }],
+    ['reflected', {}],
+  ])('should reject an undecorated subclass constructor instead of using %s base deps', (_kind, options) => {
+    @Injectable()
+    class Logger {}
+
+    @Injectable()
+    class Clock {}
+
+    @Injectable(options)
+    class BaseService {
+      constructor(public readonly logger: Logger) {}
+    }
+
+    class DerivedService extends BaseService {
+      constructor(public readonly clock: Clock) {
+        super(new Logger());
+      }
+    }
+
+    class LeafService extends DerivedService {}
+
+    const metadataRegistry = getDefaultMetadataRegistry();
+    expect(() => metadataRegistry.getConstructorDependencies(DerivedService)).toThrow(
+      /^Service dependency metadata unavailable: DerivedService\./,
+    );
+    expect(() => metadataRegistry.getConstructorDependencies(LeafService)).toThrow(
+      /^Service dependency metadata unavailable: LeafService -> DerivedService\./,
+    );
+  });
+
   it('should preserve static members', () => {
     @Injectable()
     class ServiceWithStatics {
@@ -218,6 +314,33 @@ describe('Injectable decorator', () => {
     expect(instance.value).toBe(0);
     instance.value = 42;
     expect(instance.value).toBe(42);
+  });
+});
+
+describe('separate DefaultMetadataRegistry', () => {
+  it('should layer its own metadata over decorators without changing the shared registry', () => {
+    @Singleton({ deps: ['config'] })
+    class Service {
+      constructor(public readonly config: unknown) {}
+    }
+
+    const metadata = new DefaultMetadataRegistry();
+    metadata.defineServiceMetadata(Service, { lifetime: 'scoped' });
+
+    expect(metadata.getServiceMetadata(Service)).toEqual({ injectable: true, lifetime: 'scoped', deps: ['config'] });
+    expect(getDefaultMetadataRegistry().getServiceMetadata(Service)?.lifetime).toBe('singleton');
+  });
+
+  it('should inherit explicit deps from a decorated base class', () => {
+    @Injectable({ deps: ['config'] })
+    class BaseService {
+      constructor(public readonly config: unknown) {}
+    }
+
+    @Injectable()
+    class DerivedService extends BaseService {}
+
+    expect(new DefaultMetadataRegistry().getConstructorDependencies(DerivedService)).toEqual(['config']);
   });
 });
 

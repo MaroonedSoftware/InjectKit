@@ -56,6 +56,11 @@ export interface MetadataRegistry {
 /**
  * Default metadata registry implementation for DI metadata, explicit constructor
  * dependencies and legacy reflect-metadata fallback.
+ *
+ * Decorators always record on the shared registry from {@link getDefaultMetadataRegistry}.
+ * A separate instance isolates auto-registration: {@link getDecoratedClasses} lists only
+ * classes defined through that instance. What a decorator says about a class (its
+ * lifetime, token and deps) still applies when the class is used explicitly.
  */
 export class DefaultMetadataRegistry implements MetadataRegistry {
   /** Metadata is held weakly so decorated classes can still be garbage-collected. */
@@ -67,12 +72,13 @@ export class DefaultMetadataRegistry implements MetadataRegistry {
   /**
    * Defines or merges service metadata for a decorated class.
    * Repeated decorators cooperate by preserving existing fields that are not
-   * supplied by the newer decorator.
+   * supplied by the newer decorator. On a separate instance the starting point is
+   * the class's decorator metadata, and the shared registry is left unchanged.
    * @param target The class or abstract class receiving metadata.
    * @param metadata Metadata fields to store.
    */
   defineServiceMetadata(target: Constructor<unknown> | Abstract<unknown>, metadata: Partial<ServiceMetadata>): void {
-    const current = this.serviceMetadata.get(target) ?? { injectable: false };
+    const current = this.getServiceMetadata(target) ?? { injectable: false };
     const next: ServiceMetadata = {
       ...current,
       ...metadata,
@@ -85,12 +91,18 @@ export class DefaultMetadataRegistry implements MetadataRegistry {
   }
 
   /**
-   * Reads service metadata for a class.
+   * Reads service metadata for a class, falling back to what its decorators recorded
+   * on the shared registry when this instance holds none.
    * @param target The class or abstract class to inspect.
    * @returns Stored metadata, or undefined if no metadata exists.
    */
   getServiceMetadata(target: Constructor<unknown> | Abstract<unknown>): ServiceMetadata | undefined {
-    return this.serviceMetadata.get(target);
+    const metadata = this.serviceMetadata.get(target);
+    if (metadata || this === defaultMetadataRegistry) {
+      return metadata;
+    }
+
+    return defaultMetadataRegistry.getServiceMetadata(target);
   }
 
   /**
@@ -104,8 +116,11 @@ export class DefaultMetadataRegistry implements MetadataRegistry {
   /**
    * Resolves constructor dependency tokens from explicit decorator metadata first,
    * then from legacy reflect metadata when explicit deps are absent. If neither
-   * exists, base classes are inspected so derived services can inherit dependency
-   * declarations from decorated or reflected base classes.
+   * exists and the class adds no constructor parameters of its own, base classes
+   * are inspected by the same rules so derived services can inherit dependency
+   * declarations from decorated or reflected base classes. A derived class that
+   * does declare parameters must describe them itself: the base class's
+   * dependencies need not match them, and guessing would inject the wrong types.
    * Array and Map subclasses are treated as collection containers and do not need
    * constructor dependency declarations.
    * @param target The class or abstract class to inspect.
@@ -133,7 +148,9 @@ export class DefaultMetadataRegistry implements MetadataRegistry {
       return [];
     }
 
-    if (baseClass) {
+    // An implicit derived constructor has a length of 0, so a non-zero length means
+    // the class declares its own parameters and cannot reuse the base's dependencies.
+    if (baseClass && target.length === 0) {
       return this.getConstructorDependencies(baseClass, [...parents, target.name]);
     }
 
@@ -151,13 +168,15 @@ export class DefaultMetadataRegistry implements MetadataRegistry {
    * Reads TypeScript legacy design:paramtypes metadata when available.
    * Explicit InjectKit deps are preferred by getConstructorDependencies(), so this
    * fallback only runs for classes that did not opt into explicit metadata.
+   * Only the class's own metadata is read. Reflect.getMetadata() would walk to the
+   * base class, bypassing its explicit deps and ignoring a constructor override.
    * @param target The class or abstract class to inspect.
    * @param parents Parent class path used for diagnostics.
    * @returns Reflected constructor dependencies, or undefined when no legacy metadata exists.
    * @throws {Error} If reflected metadata exists but does not describe all required parameters.
    */
   private getReflectConstructorDependencies(target: Constructor<unknown> | Abstract<unknown>, parents: string[]): Identifier<unknown>[] | undefined {
-    const reflected = Reflect.getMetadata('design:paramtypes', target);
+    const reflected = Reflect.getOwnMetadata('design:paramtypes', target);
     if (!Array.isArray(reflected)) {
       return undefined;
     }
@@ -189,7 +208,7 @@ export class DefaultMetadataRegistry implements MetadataRegistry {
   }
 }
 
-const defaultMetadataRegistry = new DefaultMetadataRegistry();
+const defaultMetadataRegistry: DefaultMetadataRegistry = new DefaultMetadataRegistry();
 
 /**
  * Returns the shared metadata registry used by decorators and default registries.

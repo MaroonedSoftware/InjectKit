@@ -411,7 +411,178 @@ describe('InjectKitRegistry', () => {
     });
   });
 
+  describe('changes after build', () => {
+    it('should not reach an array collection in a built container', () => {
+      class Items extends Array<unknown> {}
+      const registry = new InjectKitRegistry();
+      registry.registerValue('a', 1).registerValue('b', 2);
+      const items = registry.register(Items).useArray(Items).push('a');
+      const container = registry.build();
+      items.push('b');
+
+      expect([...container.get(Items)]).toEqual([1]);
+      expect([...registry.build().get(Items)]).toEqual([1, 2]);
+    });
+
+    it('should not reach a map collection in a built container', () => {
+      class Entries extends Map<string, unknown> {}
+      const registry = new InjectKitRegistry();
+      registry.registerValue('a', 1).registerValue('b', 2);
+      const entries = registry.register(Entries).useMap(Entries).set('first', 'a');
+      const container = registry.build();
+      entries.set('first', 'b').set('second', 'b');
+
+      expect([...container.get(Entries)]).toEqual([['first', 1]]);
+      expect([...registry.build().get(Entries)]).toEqual([
+        ['first', 2],
+        ['second', 2],
+      ]);
+    });
+
+    it('should still validate items added before the next build', () => {
+      class Items extends Array<unknown> {}
+      const registry = new InjectKitRegistry();
+      const items = registry.register(Items).useArray(Items);
+      const container = registry.build();
+      items.push('unregistered');
+
+      expect([...container.get(Items)]).toEqual([]);
+      expect(() => registry.build()).toThrow('Missing dependencies for Items: unregistered');
+    });
+  });
+
+  describe('creation strategies', () => {
+    class Service {}
+
+    it('should reject a registration without one at build time', () => {
+      const registry = new InjectKitRegistry();
+      registry.register(Service);
+
+      expect(() => registry.build()).toThrow(/^Invalid registration for Service: no creation strategy\./);
+    });
+
+    it('should let a build override complete a bare registration', () => {
+      const registry = new InjectKitRegistry();
+      registry.register(Service);
+      const service = new Service();
+
+      expect(registry.build({ overrides: [{ token: Service, useValue: service }] }).get(Service)).toBe(service);
+    });
+
+    it('should accept an undefined value as a strategy', () => {
+      const registry = new InjectKitRegistry();
+      registry.register('optional').useValue(undefined);
+
+      expect(registry.build().get('optional')).toBeUndefined();
+    });
+
+    it('should reject a second strategy and keep the first', () => {
+      const registry = new InjectKitRegistry();
+      const registration = registry.register<unknown>('service');
+      registration.useClass(Service);
+
+      expect(() => registration.useFactory(() => 'factory')).toThrow(
+        /^Invalid registration for service: useFactory\(\) was called after useClass\(\)\./,
+      );
+      expect(registry.build().get('service')).toBeInstanceOf(Service);
+    });
+
+    it.each(['useClass', 'useFactory', 'useInstance', 'useValue', 'useArray', 'useMap'] as const)(
+      'should reject %s after another strategy',
+      strategy => {
+        const registration = new InjectKitRegistry().register<any>('service'); // eslint-disable-line @typescript-eslint/no-explicit-any
+        registration.useValue(1);
+
+        expect(() => registration[strategy](Service)).toThrow(`${strategy}() was called after useValue()`);
+      },
+    );
+  });
+
+  describe('undefined dependencies', () => {
+    // What a circular import yields at runtime, which the types cannot express.
+    const missing = undefined as unknown as string;
+
+    it('should name the class and constructor parameter', () => {
+      class Service {}
+      Injectable({ deps: ['config', missing] })(Service);
+      const registry = new InjectKitRegistry();
+      registry.registerValue('config', 1);
+      registry.register('service').useClass(Service);
+
+      expect(() => registry.build()).toThrow(
+        /^Undefined dependency for service: constructor parameter 2 of Service is undefined\. .*circular import/,
+      );
+    });
+
+    it('should name an anonymous class', () => {
+      const registry = new InjectKitRegistry();
+      const anonymous = (() => class {})();
+      Injectable({ deps: [missing] })(anonymous);
+      registry.register('service').useClass(anonymous);
+
+      expect(() => registry.build()).toThrow('constructor parameter 1 of <anonymous> is undefined');
+    });
+
+    it('should name the array item or map entry', () => {
+      class Items extends Array<unknown> {}
+      class Entries extends Map<string, unknown> {}
+      const arrays = new InjectKitRegistry();
+      arrays.register(Items).useArray(Items).push(missing);
+      const maps = new InjectKitRegistry();
+      maps.register(Entries).useMap(Entries).set('fast', missing);
+
+      expect(() => arrays.build()).toThrow('Undefined dependency for Items: array item 1 is undefined');
+      expect(() => maps.build()).toThrow('Undefined dependency for Entries: map entry fast is undefined');
+    });
+
+    it('should report resolving an undefined identifier as not found', () => {
+      expect(() => new InjectKitRegistry().build().get(missing)).toThrow('Registration for undefined not found');
+    });
+  });
+
   describe('circular dependencies', () => {
+    it('should name a cycle reached from a registration outside it', () => {
+      class Entry {}
+      class A {}
+      class B {}
+      Injectable({ deps: [A] })(Entry);
+      Injectable({ deps: [B] })(A);
+      Injectable({ deps: [A] })(B);
+      const registry = new InjectKitRegistry();
+      registry.register(Entry).useClass(Entry);
+      registry.register(A).useClass(A);
+      registry.register(B).useClass(B);
+
+      expect(() => registry.build()).toThrow(/^Circular dependency found: A -> B -> A$/);
+    });
+
+    it('should report a service that depends on itself', () => {
+      class Self {}
+      Injectable({ deps: [Self] })(Self);
+      const registry = new InjectKitRegistry();
+      registry.register(Self).useClass(Self);
+
+      expect(() => registry.build()).toThrow(/^Circular dependency found: Self -> Self$/);
+    });
+
+    it('should walk shared dependencies once rather than once per path', () => {
+      // 3^40 paths: a per-path walk would never finish.
+      const registry = new InjectKitRegistry();
+      let previous: string[] = [];
+      for (let layer = 0; layer < 40; layer++) {
+        const current: string[] = [];
+        for (let i = 0; i < 3; i++) {
+          class Node {}
+          Injectable({ deps: previous })(Node);
+          registry.register(`${layer}-${i}`).useClass(Node).asSingleton();
+          current.push(`${layer}-${i}`);
+        }
+        previous = current;
+      }
+
+      expect(() => registry.build()).not.toThrow();
+    });
+
     // Note: Testing circular dependencies with classes that reference each other
     // directly in constructors is difficult due to TypeScript forward reference limitations.
     // These tests verify the detection logic works when metadata is properly captured.
